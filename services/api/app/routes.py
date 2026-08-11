@@ -1,0 +1,142 @@
+"""Typed HTTP surface for the local listing-repair workflow."""
+
+from __future__ import annotations
+
+from collections.abc import Iterator
+from typing import Literal
+
+from fastapi import APIRouter, HTTPException, status
+from packages.agent.engine import (
+    ApprovalMismatchError,
+    AuthorizationError,
+    InvalidTransitionError,
+    RunError,
+)
+from packages.domain.models import Actor, AgentRun, Listing, Role, Workflow
+from packages.domain.store import NotFoundError, StoreError, TenantAccessError
+from pydantic import BaseModel, Field
+from sse_starlette.sse import EventSourceResponse
+
+from services.api.app.auth import CurrentActor, SettingsDep, create_dev_token
+from services.api.app.dependencies import RunServiceDep
+
+router = APIRouter(prefix="/v1", tags=["runs"])
+
+
+class DevTokenRequest(BaseModel):
+    user_id: str = Field(min_length=1, max_length=120)
+    tenant_id: str = Field(default="shop_lion", min_length=1, max_length=120)
+    role: Role = Role.OPERATOR
+
+
+class DevTokenResponse(BaseModel):
+    access_token: str
+    token_type: Literal["bearer"] = "bearer"
+
+
+class CreateRunRequest(BaseModel):
+    workflow: Workflow = Workflow.LISTING_REJECTION
+    request: str = Field(min_length=1, max_length=2_000)
+    listing_id: str | None = None
+
+
+class ApproveRunRequest(BaseModel):
+    plan_hash: str = Field(min_length=64, max_length=64)
+
+
+class InjectFailureRequest(BaseModel):
+    failure: Literal["timeout_after_write"]
+
+
+def _translate_error(exc: Exception) -> HTTPException:
+    if isinstance(exc, (NotFoundError,)):
+        return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
+    if isinstance(exc, (TenantAccessError, AuthorizationError)):
+        return HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=str(exc))
+    if isinstance(exc, (ApprovalMismatchError, InvalidTransitionError, RunError, StoreError)):
+        return HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc))
+    return HTTPException(
+        status_code=status.HTTP_500_INTERNAL_SERVER_ERROR, detail="unexpected service failure"
+    )
+
+
+@router.post("/dev/tokens", response_model=DevTokenResponse)
+def issue_dev_token(payload: DevTokenRequest, settings: SettingsDep) -> DevTokenResponse:
+    actor = Actor(user_id=payload.user_id, tenant_id=payload.tenant_id, role=payload.role)
+    return DevTokenResponse(access_token=create_dev_token(actor=actor, settings=settings))
+
+
+@router.get("/issues", response_model=list[Listing])
+def list_issues(actor: CurrentActor, service: RunServiceDep) -> list[Listing]:
+    return service.list_issues(actor=actor)
+
+
+@router.post("/runs", response_model=AgentRun, status_code=status.HTTP_201_CREATED)
+def create_run(payload: CreateRunRequest, actor: CurrentActor, service: RunServiceDep) -> AgentRun:
+    try:
+        return service.create_run(
+            actor=actor,
+            workflow=payload.workflow,
+            request=payload.request,
+            listing_id=payload.listing_id,
+        )
+    except Exception as exc:
+        raise _translate_error(exc) from exc
+
+
+@router.get("/runs/{run_id}", response_model=AgentRun)
+def read_run(run_id: str, actor: CurrentActor, service: RunServiceDep) -> AgentRun:
+    try:
+        return service.get_run(actor=actor, run_id=run_id)
+    except Exception as exc:
+        raise _translate_error(exc) from exc
+
+
+@router.get("/runs/{run_id}/events")
+def stream_run_events(
+    run_id: str, actor: CurrentActor, service: RunServiceDep
+) -> EventSourceResponse:
+    try:
+        run = service.get_run(actor=actor, run_id=run_id)
+    except Exception as exc:
+        raise _translate_error(exc) from exc
+
+    def event_iterator() -> Iterator[dict[str, str]]:
+        for event in run.events:
+            yield {"event": "run_state", "data": event.model_dump_json()}
+
+    return EventSourceResponse(event_iterator())
+
+
+@router.post("/runs/{run_id}/approve", response_model=AgentRun)
+def approve_run(
+    run_id: str,
+    payload: ApproveRunRequest,
+    actor: CurrentActor,
+    service: RunServiceDep,
+) -> AgentRun:
+    try:
+        return service.approve_run(actor=actor, run_id=run_id, plan_hash=payload.plan_hash)
+    except Exception as exc:
+        raise _translate_error(exc) from exc
+
+
+@router.post("/runs/{run_id}/inject", response_model=AgentRun)
+def inject_failure(
+    run_id: str,
+    payload: InjectFailureRequest,
+    actor: CurrentActor,
+    service: RunServiceDep,
+) -> AgentRun:
+    try:
+        return service.inject_failure(actor=actor, run_id=run_id, failure=payload.failure)
+    except Exception as exc:
+        raise _translate_error(exc) from exc
+
+
+@router.post("/runs/{run_id}/cancel", response_model=AgentRun)
+def cancel_run(run_id: str, actor: CurrentActor, service: RunServiceDep) -> AgentRun:
+    try:
+        return service.cancel_run(actor=actor, run_id=run_id)
+    except Exception as exc:
+        raise _translate_error(exc) from exc

@@ -1,0 +1,1 @@
+"""ShopPilot shared Python packages."""

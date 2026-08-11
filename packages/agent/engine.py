@@ -1,0 +1,281 @@
+"""Run state machine for the listing-rejection vertical slice."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+
+from packages.agent.planner import ListingPlanner
+from packages.agent.verifier import PlanVerifier
+from packages.domain.invariants import (
+    InvariantFailure,
+    assert_listing_patch_is_safe,
+    assert_listing_postconditions,
+)
+from packages.domain.models import (
+    Actor,
+    AgentRun,
+    Approval,
+    AuditEvent,
+    Listing,
+    ListingStatus,
+    Role,
+    RunEvent,
+    RunStatus,
+    Workflow,
+    utc_now,
+)
+from packages.domain.store import InMemoryCommerceStore, NotFoundError, TenantAccessError
+from packages.retrieval.policy import retrieve_listing_policy
+
+
+class RunError(Exception):
+    code = "run_error"
+
+
+class AuthorizationError(RunError):
+    code = "authorization_denied"
+
+
+class InvalidTransitionError(RunError):
+    code = "invalid_transition"
+
+
+class ApprovalMismatchError(RunError):
+    code = "approval_mismatch"
+
+
+class RunService:
+    def __init__(self, store: InMemoryCommerceStore | None = None) -> None:
+        self._store = store or InMemoryCommerceStore()
+        self._planner = ListingPlanner()
+        self._verifier = PlanVerifier()
+        self._runs: dict[str, AgentRun] = {}
+        self._injections: dict[str, str] = {}
+        self.seed_defaults()
+
+    def seed_defaults(self) -> None:
+        try:
+            self._store.get_listing(tenant_id="shop_lion", listing_id="listing_gel_cleanser")
+            return
+        except NotFoundError:
+            pass
+
+        self._store.seed_listing(
+            Listing(
+                listing_id="listing_gel_cleanser",
+                tenant_id="shop_lion",
+                title="Acne Cure Gel Cleanser",
+                description="Clinically proven to cure acne overnight. 100% safe for every skin type.",
+                category="Beauty & Personal Care",
+                status=ListingStatus.REJECTED,
+                rejection_reason="Unsupported medical and safety claims.",
+                version=14,
+            )
+        )
+
+    def list_issues(self, *, actor: Actor) -> list[Listing]:
+        return self._store.list_rejected_listings(tenant_id=actor.tenant_id)
+
+    def create_run(
+        self,
+        *,
+        actor: Actor,
+        workflow: Workflow,
+        request: str,
+        listing_id: str | None = None,
+    ) -> AgentRun:
+        if workflow is not Workflow.LISTING_REJECTION:
+            raise RunError("only listing_rejection is available in the current vertical slice")
+        if not request.strip():
+            raise RunError("the operator request cannot be empty")
+
+        target_listing_id = listing_id or self._first_rejected_listing_id(actor.tenant_id)
+        listing = self._store.get_listing(tenant_id=actor.tenant_id, listing_id=target_listing_id)
+        if listing.status is not ListingStatus.REJECTED:
+            raise RunError("the listing-rejection workflow requires a rejected listing")
+
+        run = AgentRun(
+            tenant_id=actor.tenant_id,
+            actor=actor,
+            workflow=workflow,
+            request=request,
+            listing_id=target_listing_id,
+        )
+        self._record(run, RunStatus.RECEIVED, "Request accepted and tenant scope bound.")
+        citations = retrieve_listing_policy(listing)
+        self._record(run, RunStatus.CONTEXT_READY, "Retrieved versioned Singapore policy evidence.")
+        plan = self._planner.plan(listing=listing, citations=citations)
+        run.plan = plan
+        self._record(
+            run, RunStatus.PLANNED, "Created a typed repair plan without calling commerce tools."
+        )
+        self._verifier.verify(plan=plan, actor=actor, listing=listing)
+        self._record(
+            run,
+            RunStatus.PLAN_VERIFIED,
+            "Verified evidence, tool scope, approval class, and invariants.",
+        )
+        self._record(run, RunStatus.AWAITING_APPROVAL, "Listing patch is ready for owner approval.")
+        self._runs[run.run_id] = run
+        return self._copy(run)
+
+    def get_run(self, *, actor: Actor, run_id: str) -> AgentRun:
+        run = self._runs.get(run_id)
+        if run is None:
+            raise NotFoundError(f"run {run_id} was not found")
+        if run.tenant_id != actor.tenant_id:
+            raise TenantAccessError("run belongs to another tenant")
+        return self._copy(run)
+
+    def approve_run(self, *, actor: Actor, run_id: str, plan_hash: str) -> AgentRun:
+        run = self._run_for_actor(actor=actor, run_id=run_id)
+        if actor.role is not Role.OWNER:
+            raise AuthorizationError("only a shop owner can approve a material listing write")
+        if (
+            run.status is not RunStatus.AWAITING_APPROVAL
+            or run.plan is None
+            or run.listing_id is None
+        ):
+            raise InvalidTransitionError("this run is not waiting for approval")
+        if run.plan.hash() != plan_hash:
+            raise ApprovalMismatchError("approval must be bound to the exact verified plan hash")
+
+        run.approval = Approval(
+            plan_hash=plan_hash,
+            tenant_id=actor.tenant_id,
+            actor_id=actor.user_id,
+            action_scope=f"listing:{run.listing_id}:update",
+        )
+        self._record(
+            run, RunStatus.EXECUTING, "Owner approved the exact listing patch.", audit_actor=actor
+        )
+        self._execute_listing_update(run)
+        return self._copy(run)
+
+    def inject_failure(self, *, actor: Actor, run_id: str, failure: str) -> AgentRun:
+        run = self._run_for_actor(actor=actor, run_id=run_id)
+        if failure != "timeout_after_write":
+            raise RunError("only timeout_after_write is supported in the first slice")
+        if run.status is not RunStatus.AWAITING_APPROVAL:
+            raise InvalidTransitionError("failure injection must happen before approval")
+        self._injections[run_id] = failure
+        self._record(run, run.status, "Failure injection armed: timeout after the write response.")
+        return self._copy(run)
+
+    def cancel_run(self, *, actor: Actor, run_id: str) -> AgentRun:
+        run = self._run_for_actor(actor=actor, run_id=run_id)
+        if run.status not in {
+            RunStatus.RECEIVED,
+            RunStatus.CONTEXT_READY,
+            RunStatus.PLANNED,
+            RunStatus.PLAN_VERIFIED,
+            RunStatus.AWAITING_APPROVAL,
+        }:
+            raise InvalidTransitionError("a run can only be cancelled before execution")
+        self._record(
+            run, RunStatus.CANCELLED, "Operator cancelled the run before a protected write."
+        )
+        return self._copy(run)
+
+    def _execute_listing_update(self, run: AgentRun) -> None:
+        assert run.plan is not None
+        assert run.plan.listing_patch is not None
+        assert run.listing_id is not None
+        assert run.approval is not None
+
+        if run.approval.expires_at <= datetime.now(UTC):
+            self._record(
+                run, RunStatus.FAILED_SAFE, "Approval expired before the write could begin."
+            )
+            return
+
+        current = self._store.get_listing(tenant_id=run.tenant_id, listing_id=run.listing_id)
+        try:
+            assert_listing_patch_is_safe(
+                current=current,
+                patch=run.plan.listing_patch,
+                citations=run.plan.citations,
+                has_approval=True,
+            )
+        except InvariantFailure as exc:
+            self._record(
+                run, RunStatus.FAILED_SAFE, f"Pre-write invariant rejected the plan: {exc.code}"
+            )
+            return
+
+        receipt = self._store.update_listing(
+            tenant_id=run.tenant_id,
+            listing_id=run.listing_id,
+            patch=run.plan.listing_patch,
+            expected_version=current.version,
+            idempotency_key=run.run_id,
+        )
+        if self._injections.pop(run.run_id, None) == "timeout_after_write":
+            self._record(
+                run,
+                RunStatus.RECOVERING,
+                "Write response timed out; reconciling with the idempotency key.",
+            )
+            receipt = self._store.update_listing(
+                tenant_id=run.tenant_id,
+                listing_id=run.listing_id,
+                patch=run.plan.listing_patch,
+                expected_version=current.version,
+                idempotency_key=run.run_id,
+            )
+
+        self._record(
+            run, RunStatus.VERIFYING, "Checking persisted listing postconditions and receipt."
+        )
+        updated = self._store.get_listing(tenant_id=run.tenant_id, listing_id=run.listing_id)
+        try:
+            assert_listing_postconditions(updated)
+        except InvariantFailure as exc:
+            self._record(run, RunStatus.ESCALATED, f"Post-write invariant failed: {exc.code}")
+            return
+
+        run.receipt = receipt
+        run.completed_at = utc_now()
+        self._record(
+            run, RunStatus.COMPLETED, "Listing repaired, verified, and recorded in the audit trail."
+        )
+
+    def _first_rejected_listing_id(self, tenant_id: str) -> str:
+        listings = self._store.list_rejected_listings(tenant_id=tenant_id)
+        if not listings:
+            raise NotFoundError("no rejected listings are available for this tenant")
+        return listings[0].listing_id
+
+    def _run_for_actor(self, *, actor: Actor, run_id: str) -> AgentRun:
+        run = self._runs.get(run_id)
+        if run is None:
+            raise NotFoundError(f"run {run_id} was not found")
+        if run.tenant_id != actor.tenant_id:
+            raise TenantAccessError("run belongs to another tenant")
+        return run
+
+    def _record(
+        self,
+        run: AgentRun,
+        status: RunStatus,
+        message: str,
+        audit_actor: Actor | None = None,
+    ) -> None:
+        run.status = status
+        event = RunEvent(sequence=len(run.events) + 1, status=status, message=message)
+        run.events.append(event)
+        actor = audit_actor or run.actor
+        run.audit_events.append(
+            AuditEvent(
+                run_id=run.run_id,
+                tenant_id=run.tenant_id,
+                actor_id=actor.user_id,
+                status=status,
+                event_type="state_transition",
+                detail=message,
+            )
+        )
+
+    @staticmethod
+    def _copy(run: AgentRun) -> AgentRun:
+        return run.model_copy(deep=True)

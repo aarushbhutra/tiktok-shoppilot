@@ -1,0 +1,100 @@
+"""Deterministic in-memory adapter used by the local first vertical slice and tests.
+
+The API is deliberately shaped around expected versions and idempotency so the
+Postgres repository can replace this adapter without changing workflow safety.
+"""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from time import perf_counter
+
+from packages.domain.models import Listing, ListingPatch, ListingStatus, ToolReceipt, utc_now
+
+
+class StoreError(Exception):
+    code = "store_error"
+
+
+class NotFoundError(StoreError):
+    code = "not_found"
+
+
+class TenantAccessError(StoreError):
+    code = "tenant_access_denied"
+
+
+class VersionConflictError(StoreError):
+    code = "version_conflict"
+
+
+class InMemoryCommerceStore:
+    def __init__(self) -> None:
+        self._listings: dict[str, Listing] = {}
+        self._receipts_by_idempotency_key: dict[str, ToolReceipt] = {}
+
+    def seed_listing(self, listing: Listing) -> None:
+        self._listings[listing.listing_id] = listing
+
+    def get_listing(self, *, tenant_id: str, listing_id: str) -> Listing:
+        listing = self._listings.get(listing_id)
+        if listing is None:
+            raise NotFoundError(f"listing {listing_id} was not found")
+        if listing.tenant_id != tenant_id:
+            raise TenantAccessError("listing belongs to another tenant")
+        return listing.model_copy(deep=True)
+
+    def list_rejected_listings(self, *, tenant_id: str) -> list[Listing]:
+        return [
+            listing.model_copy(deep=True)
+            for listing in self._listings.values()
+            if listing.tenant_id == tenant_id and listing.status is ListingStatus.REJECTED
+        ]
+
+    def update_listing(
+        self,
+        *,
+        tenant_id: str,
+        listing_id: str,
+        patch: ListingPatch,
+        expected_version: int,
+        idempotency_key: str,
+    ) -> ToolReceipt:
+        start = perf_counter()
+        prior_receipt = self._receipts_by_idempotency_key.get(idempotency_key)
+        if prior_receipt is not None:
+            return prior_receipt.model_copy(update={"replayed": True})
+
+        current = self.get_listing(tenant_id=tenant_id, listing_id=listing_id)
+        if current.version != expected_version:
+            raise VersionConflictError(
+                f"listing {listing_id} expected version {expected_version}, found {current.version}"
+            )
+
+        updated = current.model_copy(
+            update={
+                "title": patch.title if patch.title is not None else current.title,
+                "description": patch.description
+                if patch.description is not None
+                else current.description,
+                "category": patch.category if patch.category is not None else current.category,
+                "status": ListingStatus.ACTIVE,
+                "rejection_reason": None,
+                "version": current.version + 1,
+                "updated_at": utc_now(),
+            }
+        )
+        self._listings[listing_id] = updated
+        receipt = ToolReceipt(
+            tool="update_listing",
+            tenant_id=tenant_id,
+            entity_id=listing_id,
+            entity_version_before=current.version,
+            entity_version_after=updated.version,
+            idempotency_key=idempotency_key,
+            postconditions={"listing_active": updated.status is ListingStatus.ACTIVE},
+            latency_ms=int((perf_counter() - start) * 1000),
+            reversible_until=utc_now() + timedelta(minutes=10),
+        )
+        self._receipts_by_idempotency_key[idempotency_key] = receipt
+        return receipt
