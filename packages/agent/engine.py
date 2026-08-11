@@ -21,6 +21,10 @@ from packages.domain.models import (
     InventorySyncResult,
     Listing,
     ListingStatus,
+    Order,
+    RefundDisposition,
+    RefundPlan,
+    RefundQuote,
     Role,
     RunEvent,
     RunStatus,
@@ -57,6 +61,7 @@ class RunService:
         self._planner = planner or ListingPlanner()
         self._verifier = PlanVerifier()
         self._runs: dict[str, AgentRun] = {}
+        self._refund_plans: dict[str, RefundPlan] = {}
         self._injections: dict[str, str] = {}
         self.seed_defaults()
 
@@ -100,6 +105,15 @@ class RunService:
                 last_source_sequence=40,
             )
         )
+        self._store.seed_order(
+            Order(
+                order_id="order_cleanser_001",
+                tenant_id="shop_lion",
+                captured_amount_cents=4800,
+                eligible_line_item_ids={"line_cleanser_001"},
+                version=3,
+            )
+        )
 
     def list_issues(self, *, actor: Actor) -> list[Listing]:
         return self._store.list_rejected_listings(tenant_id=actor.tenant_id)
@@ -124,6 +138,71 @@ class RunService:
                 source_sequence=source_sequence,
                 available_quantity=available_quantity,
             )
+        )
+
+    def quote_refund(
+        self,
+        *,
+        actor: Actor,
+        order_id: str,
+        line_item_id: str,
+        amount_cents: int,
+        reason: str,
+    ) -> RefundQuote:
+        order = self._store.get_order(tenant_id=actor.tenant_id, order_id=order_id)
+        try:
+            from packages.domain.invariants import assert_refund_is_safe
+
+            assert_refund_is_safe(order=order, line_item_id=line_item_id, amount_cents=amount_cents)
+        except InvariantFailure as exc:
+            return RefundQuote(disposition=RefundDisposition.DENIED, message=str(exc))
+        plan = RefundPlan(
+            tenant_id=actor.tenant_id,
+            order_id=order_id,
+            line_item_id=line_item_id,
+            amount_cents=amount_cents,
+            order_version=order.version,
+            reason=reason,
+        )
+        plan.plan_hash = plan.hash()
+        self._refund_plans[plan.plan_id] = plan
+        return RefundQuote(
+            disposition=RefundDisposition.AWAITING_APPROVAL,
+            message="Refund is eligible but requires owner approval bound to this exact plan.",
+            plan=plan,
+        )
+
+    def approve_refund(self, *, actor: Actor, plan_id: str, plan_hash: str) -> RefundQuote:
+        if actor.role is not Role.OWNER:
+            raise AuthorizationError("only a shop owner can approve a financial refund")
+        plan = self._refund_plans.get(plan_id)
+        if plan is None or plan.tenant_id != actor.tenant_id:
+            raise NotFoundError(f"refund plan {plan_id} was not found")
+        if plan.plan_hash != plan_hash:
+            raise ApprovalMismatchError(
+                "approval must be bound to the exact verified refund plan hash"
+            )
+        approval = Approval(
+            plan_hash=plan_hash,
+            tenant_id=actor.tenant_id,
+            actor_id=actor.user_id,
+            action_scope=f"order:{plan.order_id}:refund:{plan.line_item_id}",
+        )
+        if approval.expires_at <= datetime.now(UTC):
+            raise InvalidTransitionError("refund approval expired before the financial write")
+        receipt = self._store.issue_refund(
+            tenant_id=actor.tenant_id,
+            order_id=plan.order_id,
+            line_item_id=plan.line_item_id,
+            amount_cents=plan.amount_cents,
+            expected_version=plan.order_version,
+            idempotency_key=plan.plan_id,
+        )
+        return RefundQuote(
+            disposition=RefundDisposition.COMPLETED,
+            message="Refund issued with a bounded receipt and reversible compensation window.",
+            plan=plan,
+            receipt=receipt,
         )
 
     def create_run(

@@ -62,6 +62,12 @@ class InventorySyncDisposition(StrEnum):
     ESCALATED = "escalated"
 
 
+class RefundDisposition(StrEnum):
+    AWAITING_APPROVAL = "awaiting_approval"
+    COMPLETED = "completed"
+    DENIED = "denied"
+
+
 class Actor(BaseModel):
     user_id: str = Field(min_length=1, max_length=120)
     tenant_id: str = Field(min_length=1, max_length=120)
@@ -127,6 +133,42 @@ class InventorySyncResult(BaseModel):
     snapshot: InventorySnapshot
     receipt: ToolReceipt | None = None
     message: str
+
+
+class Order(BaseModel):
+    order_id: str = Field(min_length=1, max_length=120)
+    tenant_id: str = Field(min_length=1, max_length=120)
+    captured_amount_cents: int = Field(ge=0)
+    refunded_amount_cents: int = Field(default=0, ge=0)
+    eligible_line_item_ids: set[str] = Field(default_factory=set)
+    refunded_line_item_ids: set[str] = Field(default_factory=set)
+    version: int = Field(ge=1)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+
+class RefundPlan(BaseModel):
+    plan_id: str = Field(default_factory=lambda: f"refund_plan_{uuid4().hex}")
+    plan_hash: str = ""
+    tenant_id: str
+    order_id: str
+    line_item_id: str
+    amount_cents: int = Field(gt=0)
+    order_version: int = Field(ge=1)
+    reason: str = Field(min_length=1, max_length=500)
+    created_at: datetime = Field(default_factory=utc_now)
+
+    def hash(self) -> str:
+        payload = self.model_dump(mode="json", exclude={"created_at", "plan_hash"})
+        return sha256(
+            dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+
+
+class RefundQuote(BaseModel):
+    disposition: RefundDisposition
+    message: str
+    plan: RefundPlan | None = None
+    receipt: ToolReceipt | None = None
 
 
 class PlanStep(BaseModel):

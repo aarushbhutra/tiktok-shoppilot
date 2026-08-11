@@ -18,6 +18,7 @@ from packages.domain.models import (
     InventorySnapshot,
     InventorySyncResult,
     Listing,
+    RefundQuote,
     Role,
     Workflow,
 )
@@ -69,6 +70,17 @@ class InventoryEventRequest(BaseModel):
     available_quantity: int = Field(ge=0)
 
 
+class RefundQuoteRequest(BaseModel):
+    order_id: str = Field(min_length=1, max_length=120)
+    line_item_id: str = Field(min_length=1, max_length=120)
+    amount_cents: int = Field(gt=0, le=1_000_000)
+    reason: str = Field(min_length=3, max_length=500)
+
+
+class ApproveRefundRequest(BaseModel):
+    plan_hash: str = Field(min_length=64, max_length=64)
+
+
 def _translate_error(exc: Exception) -> HTTPException:
     if isinstance(exc, (NotFoundError,)):
         return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
@@ -114,6 +126,29 @@ def apply_inventory_event(
             source_sequence=payload.source_sequence,
             available_quantity=payload.available_quantity,
         )
+    except Exception as exc:
+        raise _translate_error(exc) from exc
+
+
+@router.post("/refunds/quotes", response_model=RefundQuote, status_code=status.HTTP_201_CREATED)
+def quote_refund(
+    payload: RefundQuoteRequest, actor: CurrentActor, service: RunServiceDep
+) -> RefundQuote:
+    try:
+        return service.quote_refund(actor=actor, **payload.model_dump())
+    except Exception as exc:
+        raise _translate_error(exc) from exc
+
+
+@router.post("/refunds/{plan_id}/approve", response_model=RefundQuote)
+def approve_refund(
+    plan_id: str,
+    payload: ApproveRefundRequest,
+    actor: CurrentActor,
+    service: RunServiceDep,
+) -> RefundQuote:
+    try:
+        return service.approve_refund(actor=actor, plan_id=plan_id, plan_hash=payload.plan_hash)
     except Exception as exc:
         raise _translate_error(exc) from exc
 

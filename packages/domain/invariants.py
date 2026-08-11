@@ -9,6 +9,7 @@ from packages.domain.models import (
     Listing,
     ListingPatch,
     ListingStatus,
+    Order,
     PolicyCitation,
 )
 
@@ -77,3 +78,16 @@ def assert_listing_postconditions(listing: Listing) -> None:
 def assert_inventory_snapshot_is_safe(snapshot: InventorySnapshot) -> None:
     if snapshot.available_quantity < 0:
         raise InvariantFailure("inventory_below_zero", "available inventory cannot be negative")
+
+
+def assert_refund_is_safe(*, order: Order, line_item_id: str, amount_cents: int) -> None:
+    if line_item_id not in order.eligible_line_item_ids:
+        raise InvariantFailure("refund_not_eligible", "the line item is not eligible for a refund")
+    if line_item_id in order.refunded_line_item_ids:
+        raise InvariantFailure(
+            "refund_already_issued", "the eligible line item was already refunded"
+        )
+    if amount_cents > order.captured_amount_cents - order.refunded_amount_cents:
+        raise InvariantFailure(
+            "refund_exceeds_capture", "the refund exceeds the remaining captured amount"
+        )
