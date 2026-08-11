@@ -14,11 +14,12 @@ from packages.agent.engine import (
 )
 from packages.domain.models import Actor, AgentRun, Listing, Role, Workflow
 from packages.domain.store import NotFoundError, StoreError, TenantAccessError
+from packages.evals.runner import EvaluationReport
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
 from services.api.app.auth import CurrentActor, SettingsDep, create_dev_token
-from services.api.app.dependencies import RunServiceDep
+from services.api.app.dependencies import EvaluationServiceDep, RunServiceDep
 
 router = APIRouter(prefix="/v1", tags=["runs"])
 
@@ -46,6 +47,11 @@ class ApproveRunRequest(BaseModel):
 
 class InjectFailureRequest(BaseModel):
     failure: Literal["timeout_after_write"]
+
+
+class CreateEvaluationRequest(BaseModel):
+    suite: Literal["listing-rejection-v1"] = "listing-rejection-v1"
+    configuration: Literal["full_harness"] = "full_harness"
 
 
 def _translate_error(exc: Exception) -> HTTPException:
@@ -138,5 +144,34 @@ def inject_failure(
 def cancel_run(run_id: str, actor: CurrentActor, service: RunServiceDep) -> AgentRun:
     try:
         return service.cancel_run(actor=actor, run_id=run_id)
+    except Exception as exc:
+        raise _translate_error(exc) from exc
+
+
+@router.post("/evals", response_model=EvaluationReport, status_code=status.HTTP_201_CREATED)
+def create_evaluation(
+    payload: CreateEvaluationRequest,
+    actor: CurrentActor,
+    service: EvaluationServiceDep,
+) -> EvaluationReport:
+    if actor.role not in {Role.ENGINEER, Role.OWNER}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="evaluation access is restricted"
+        )
+    return service.run_listing_suite()
+
+
+@router.get("/evals/{eval_run_id}/report", response_model=EvaluationReport)
+def read_evaluation(
+    eval_run_id: str,
+    actor: CurrentActor,
+    service: EvaluationServiceDep,
+) -> EvaluationReport:
+    if actor.role not in {Role.ENGINEER, Role.OWNER}:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN, detail="evaluation access is restricted"
+        )
+    try:
+        return service.get_report(eval_run_id)
     except Exception as exc:
         raise _translate_error(exc) from exc

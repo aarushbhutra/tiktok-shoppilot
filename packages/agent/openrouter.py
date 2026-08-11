@@ -36,28 +36,41 @@ class OpenRouterClient:
 
     def generate_json(self, *, system: str, user: str, risk: str) -> dict[str, Any]:
         model = self._models.strong if risk in {"medium", "high"} else self._models.low_risk
-        response = self._http_client.post(
-            "https://openrouter.ai/api/v1/chat/completions",
-            headers={
-                "Authorization": f"Bearer {self._api_key}",
-                "Content-Type": "application/json",
-                "X-OpenRouter-Title": "ShopPilot Local",
-            },
-            json={
-                "model": model,
-                "messages": [
-                    {"role": "system", "content": system},
-                    {"role": "user", "content": user},
-                ],
-                "response_format": {"type": "json_object"},
-                "provider": {"require_parameters": True},
-                "temperature": 0,
-            },
-        )
+        try:
+            response = self._http_client.post(
+                "https://openrouter.ai/api/v1/chat/completions",
+                headers={
+                    "Authorization": f"Bearer {self._api_key}",
+                    "Content-Type": "application/json",
+                    "X-OpenRouter-Title": "ShopPilot Local",
+                },
+                json={
+                    "model": model,
+                    "messages": [
+                        {"role": "system", "content": system},
+                        {"role": "user", "content": user},
+                    ],
+                    "response_format": {"type": "json_object"},
+                    "provider": {"require_parameters": True},
+                    "temperature": 0,
+                },
+            )
+        except httpx.HTTPError as exc:
+            raise OpenRouterError("provider request could not be completed") from exc
         if response.is_error:
-            raise OpenRouterError(f"provider request failed with status {response.status_code}")
+            try:
+                detail = response.json().get("error", {}).get("message", "")
+            except (TypeError, ValueError):
+                detail = ""
+            suffix = f": {detail}" if detail else ""
+            raise OpenRouterError(
+                f"provider request failed with status {response.status_code}{suffix}"
+            )
 
-        payload = response.json()
+        try:
+            payload = response.json()
+        except ValueError as exc:
+            raise OpenRouterError("provider response was not valid JSON") from exc
         try:
             content = payload["choices"][0]["message"]["content"]
         except (KeyError, IndexError, TypeError) as exc:

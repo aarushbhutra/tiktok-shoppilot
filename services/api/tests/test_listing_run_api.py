@@ -50,14 +50,7 @@ def test_listing_write_is_owner_approved_and_verified(client: TestClient, token_
     )
     assert response.status_code == 422
 
-    import hashlib
-    import json
-
-    plan = dict(run["plan"])
-    plan.pop("created_at")
-    plan_hash = hashlib.sha256(
-        json.dumps(plan, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
+    plan_hash = run["plan"]["plan_hash"]
     response = client.post(
         f"/v1/runs/{run['run_id']}/approve",
         headers=auth_headers(owner_token),
@@ -89,14 +82,7 @@ def test_timeout_after_write_recovers_without_duplicate_effect(
     )
     assert armed.status_code == 200
 
-    import hashlib
-    import json
-
-    plan = dict(run["plan"])
-    plan.pop("created_at")
-    plan_hash = hashlib.sha256(
-        json.dumps(plan, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    ).hexdigest()
+    plan_hash = run["plan"]["plan_hash"]
     response = client.post(
         f"/v1/runs/{run['run_id']}/approve",
         headers=auth_headers(owner_token),

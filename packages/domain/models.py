@@ -108,6 +108,7 @@ class PlanStep(BaseModel):
 
 class AgentPlan(BaseModel):
     plan_id: str = Field(default_factory=lambda: f"plan_{uuid4().hex}")
+    plan_hash: str = ""
     workflow: Workflow
     tenant_id: str
     risk: RiskLevel
@@ -117,10 +118,11 @@ class AgentPlan(BaseModel):
     steps: list[PlanStep] = Field(min_length=1)
     risks: list[str] = Field(default_factory=list)
     postconditions: list[str] = Field(min_length=1)
+    model_trace: list[str] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=utc_now)
 
     def hash(self) -> str:
-        payload = self.model_dump(mode="json", exclude={"created_at"})
+        payload = self.model_dump(mode="json", exclude={"created_at", "plan_hash"})
         encoded = dumps(payload, sort_keys=True, separators=(",", ":"))
         return sha256(encoded.encode("utf-8")).hexdigest()
 

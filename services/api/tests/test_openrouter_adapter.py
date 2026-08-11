@@ -3,7 +3,8 @@ from __future__ import annotations
 import json
 
 import httpx
-from packages.agent.openrouter import ModelRegistry, OpenRouterClient
+import pytest
+from packages.agent.openrouter import ModelRegistry, OpenRouterClient, OpenRouterError
 
 
 def test_openrouter_adapter_uses_strong_model_for_material_plan() -> None:
@@ -38,3 +39,17 @@ def test_openrouter_adapter_uses_strong_model_for_material_plan() -> None:
         "provider": {"require_parameters": True},
         "temperature": 0,
     }
+
+
+def test_openrouter_adapter_wraps_network_errors_without_exposing_credentials() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        raise httpx.ConnectError("network unavailable", request=request)
+
+    adapter = OpenRouterClient(
+        api_key="test-key",
+        models=ModelRegistry(),
+        http_client=httpx.Client(transport=httpx.MockTransport(handler)),
+    )
+
+    with pytest.raises(OpenRouterError, match="could not be completed"):
+        adapter.generate_json(system="Return JSON.", user="Repair listing.", risk="low")

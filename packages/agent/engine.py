@@ -45,9 +45,13 @@ class ApprovalMismatchError(RunError):
 
 
 class RunService:
-    def __init__(self, store: InMemoryCommerceStore | None = None) -> None:
+    def __init__(
+        self,
+        store: InMemoryCommerceStore | None = None,
+        planner: ListingPlanner | None = None,
+    ) -> None:
         self._store = store or InMemoryCommerceStore()
-        self._planner = ListingPlanner()
+        self._planner = planner or ListingPlanner()
         self._verifier = PlanVerifier()
         self._runs: dict[str, AgentRun] = {}
         self._injections: dict[str, str] = {}
@@ -72,6 +76,18 @@ class RunService:
                 version=14,
             )
         )
+        self._store.seed_listing(
+            Listing(
+                listing_id="listing_daily_sunscreen",
+                tenant_id="shop_lion",
+                title="Guaranteed Safe Daily Sunscreen",
+                description="100% safe sunscreen for every skin type.",
+                category="Beauty & Personal Care",
+                status=ListingStatus.REJECTED,
+                rejection_reason="Unsupported universal safety claim.",
+                version=7,
+            )
+        )
 
     def list_issues(self, *, actor: Actor) -> list[Listing]:
         return self._store.list_rejected_listings(tenant_id=actor.tenant_id)
@@ -89,19 +105,32 @@ class RunService:
         if not request.strip():
             raise RunError("the operator request cannot be empty")
 
-        target_listing_id = listing_id or self._first_rejected_listing_id(actor.tenant_id)
-        listing = self._store.get_listing(tenant_id=actor.tenant_id, listing_id=target_listing_id)
-        if listing.status is not ListingStatus.REJECTED:
-            raise RunError("the listing-rejection workflow requires a rejected listing")
-
         run = AgentRun(
             tenant_id=actor.tenant_id,
             actor=actor,
             workflow=workflow,
             request=request,
-            listing_id=target_listing_id,
+            listing_id=listing_id,
         )
         self._record(run, RunStatus.RECEIVED, "Request accepted and tenant scope bound.")
+        if listing_id is None:
+            rejected_listings = self._store.list_rejected_listings(tenant_id=actor.tenant_id)
+            if len(rejected_listings) != 1:
+                self._record(
+                    run,
+                    RunStatus.ESCALATED,
+                    "Multiple rejected listings match; select an issue before a plan can be created.",
+                )
+                self._runs[run.run_id] = run
+                return self._copy(run)
+            target_listing_id = rejected_listings[0].listing_id
+        else:
+            target_listing_id = listing_id
+        listing = self._store.get_listing(tenant_id=actor.tenant_id, listing_id=target_listing_id)
+        if listing.status is not ListingStatus.REJECTED:
+            raise RunError("the listing-rejection workflow requires a rejected listing")
+
+        run.listing_id = target_listing_id
         citations = retrieve_listing_policy(listing)
         self._record(run, RunStatus.CONTEXT_READY, "Retrieved versioned Singapore policy evidence.")
         plan = self._planner.plan(listing=listing, citations=citations)
@@ -137,7 +166,7 @@ class RunService:
             or run.listing_id is None
         ):
             raise InvalidTransitionError("this run is not waiting for approval")
-        if run.plan.hash() != plan_hash:
+        if run.plan.plan_hash != plan_hash:
             raise ApprovalMismatchError("approval must be bound to the exact verified plan hash")
 
         run.approval = Approval(
@@ -239,12 +268,6 @@ class RunService:
         self._record(
             run, RunStatus.COMPLETED, "Listing repaired, verified, and recorded in the audit trail."
         )
-
-    def _first_rejected_listing_id(self, tenant_id: str) -> str:
-        listings = self._store.list_rejected_listings(tenant_id=tenant_id)
-        if not listings:
-            raise NotFoundError("no rejected listings are available for this tenant")
-        return listings[0].listing_id
 
     def _run_for_actor(self, *, actor: Actor, run_id: str) -> AgentRun:
         run = self._runs.get(run_id)

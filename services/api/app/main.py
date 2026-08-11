@@ -7,6 +7,9 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from packages.agent.engine import RunService
+from packages.agent.openrouter import ModelRegistry, OpenRouterClient
+from packages.agent.planner import ListingPlanner
+from packages.evals.service import EvaluationService
 
 from services.api.app.config import get_settings
 from services.api.app.routes import router
@@ -14,7 +17,19 @@ from services.api.app.routes import router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    app.state.run_service = RunService()
+    planner = ListingPlanner()
+    if settings.openrouter_enabled:
+        planner = ListingPlanner(
+            OpenRouterClient(
+                api_key=settings.openrouter_api_key,
+                models=ModelRegistry(
+                    low_risk=settings.openrouter_low_risk_model,
+                    strong=settings.openrouter_strong_model,
+                ),
+            )
+        )
+    app.state.run_service = RunService(planner=planner)
+    app.state.evaluation_service = EvaluationService()
     yield
 
 
