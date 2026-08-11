@@ -4,7 +4,13 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from packages.domain.models import Listing, ListingPatch, ListingStatus, PolicyCitation
+from packages.domain.models import (
+    InventorySnapshot,
+    Listing,
+    ListingPatch,
+    ListingStatus,
+    PolicyCitation,
+)
 
 UNSUPPORTED_LISTING_CLAIMS = (
     "cures acne",
@@ -66,3 +72,8 @@ def assert_listing_postconditions(listing: Listing) -> None:
             "unsupported_listing_claim",
             f"the stored listing contains unsupported claims: {', '.join(claims)}",
         )
+
+
+def assert_inventory_snapshot_is_safe(snapshot: InventorySnapshot) -> None:
+    if snapshot.available_quantity < 0:
+        raise InvariantFailure("inventory_below_zero", "available inventory cannot be negative")

@@ -55,6 +55,13 @@ class ListingStatus(StrEnum):
     ACTIVE = "active"
 
 
+class InventorySyncDisposition(StrEnum):
+    APPLIED = "applied"
+    DUPLICATE = "duplicate"
+    STALE = "stale"
+    ESCALATED = "escalated"
+
+
 class Actor(BaseModel):
     user_id: str = Field(min_length=1, max_length=120)
     tenant_id: str = Field(min_length=1, max_length=120)
@@ -96,6 +103,30 @@ class ListingPatch(BaseModel):
 
     def text_to_validate(self) -> str:
         return " ".join(value for value in (self.title, self.description) if value)
+
+
+class InventorySnapshot(BaseModel):
+    sku: str = Field(min_length=1, max_length=120)
+    tenant_id: str = Field(min_length=1, max_length=120)
+    available_quantity: int = Field(ge=0)
+    version: int = Field(ge=1)
+    last_source_sequence: int = Field(ge=0)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+
+class InventorySyncEvent(BaseModel):
+    event_id: str = Field(min_length=8, max_length=160)
+    sku: str = Field(min_length=1, max_length=120)
+    tenant_id: str = Field(min_length=1, max_length=120)
+    source_sequence: int = Field(ge=1)
+    available_quantity: int = Field(ge=0)
+
+
+class InventorySyncResult(BaseModel):
+    disposition: InventorySyncDisposition
+    snapshot: InventorySnapshot
+    receipt: ToolReceipt | None = None
+    message: str
 
 
 class PlanStep(BaseModel):

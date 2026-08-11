@@ -12,7 +12,15 @@ from packages.agent.engine import (
     InvalidTransitionError,
     RunError,
 )
-from packages.domain.models import Actor, AgentRun, Listing, Role, Workflow
+from packages.domain.models import (
+    Actor,
+    AgentRun,
+    InventorySnapshot,
+    InventorySyncResult,
+    Listing,
+    Role,
+    Workflow,
+)
 from packages.domain.store import NotFoundError, StoreError, TenantAccessError
 from packages.evals.runner import EvaluationReport
 from pydantic import BaseModel, Field
@@ -54,6 +62,13 @@ class CreateEvaluationRequest(BaseModel):
     configuration: Literal["full_harness"] = "full_harness"
 
 
+class InventoryEventRequest(BaseModel):
+    event_id: str = Field(min_length=8, max_length=160)
+    sku: str = Field(min_length=1, max_length=120)
+    source_sequence: int = Field(ge=1)
+    available_quantity: int = Field(ge=0)
+
+
 def _translate_error(exc: Exception) -> HTTPException:
     if isinstance(exc, (NotFoundError,)):
         return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
@@ -75,6 +90,32 @@ def issue_dev_token(payload: DevTokenRequest, settings: SettingsDep) -> DevToken
 @router.get("/issues", response_model=list[Listing])
 def list_issues(actor: CurrentActor, service: RunServiceDep) -> list[Listing]:
     return service.list_issues(actor=actor)
+
+
+@router.get("/inventory/{sku}", response_model=InventorySnapshot)
+def read_inventory(sku: str, actor: CurrentActor, service: RunServiceDep) -> InventorySnapshot:
+    try:
+        return service.get_inventory(actor=actor, sku=sku)
+    except Exception as exc:
+        raise _translate_error(exc) from exc
+
+
+@router.post(
+    "/inventory/events", response_model=InventorySyncResult, status_code=status.HTTP_201_CREATED
+)
+def apply_inventory_event(
+    payload: InventoryEventRequest, actor: CurrentActor, service: RunServiceDep
+) -> InventorySyncResult:
+    try:
+        return service.apply_inventory_event(
+            actor=actor,
+            event_id=payload.event_id,
+            sku=payload.sku,
+            source_sequence=payload.source_sequence,
+            available_quantity=payload.available_quantity,
+        )
+    except Exception as exc:
+        raise _translate_error(exc) from exc
 
 
 @router.post("/runs", response_model=AgentRun, status_code=status.HTTP_201_CREATED)

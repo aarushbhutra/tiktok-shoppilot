@@ -16,6 +16,9 @@ from packages.domain.models import (
     AgentRun,
     Approval,
     AuditEvent,
+    InventorySnapshot,
+    InventorySyncEvent,
+    InventorySyncResult,
     Listing,
     ListingStatus,
     Role,
@@ -88,9 +91,40 @@ class RunService:
                 version=7,
             )
         )
+        self._store.seed_inventory(
+            InventorySnapshot(
+                sku="sku_gel_cleanser",
+                tenant_id="shop_lion",
+                available_quantity=24,
+                version=5,
+                last_source_sequence=40,
+            )
+        )
 
     def list_issues(self, *, actor: Actor) -> list[Listing]:
         return self._store.list_rejected_listings(tenant_id=actor.tenant_id)
+
+    def get_inventory(self, *, actor: Actor, sku: str) -> InventorySnapshot:
+        return self._store.get_inventory(tenant_id=actor.tenant_id, sku=sku)
+
+    def apply_inventory_event(
+        self,
+        *,
+        actor: Actor,
+        event_id: str,
+        sku: str,
+        source_sequence: int,
+        available_quantity: int,
+    ) -> InventorySyncResult:
+        return self._store.apply_inventory_event(
+            event=InventorySyncEvent(
+                event_id=event_id,
+                sku=sku,
+                tenant_id=actor.tenant_id,
+                source_sequence=source_sequence,
+                available_quantity=available_quantity,
+            )
+        )
 
     def create_run(
         self,

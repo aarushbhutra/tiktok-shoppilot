@@ -9,7 +9,18 @@ from __future__ import annotations
 from datetime import timedelta
 from time import perf_counter
 
-from packages.domain.models import Listing, ListingPatch, ListingStatus, ToolReceipt, utc_now
+from packages.domain.invariants import assert_inventory_snapshot_is_safe
+from packages.domain.models import (
+    InventorySnapshot,
+    InventorySyncDisposition,
+    InventorySyncEvent,
+    InventorySyncResult,
+    Listing,
+    ListingPatch,
+    ListingStatus,
+    ToolReceipt,
+    utc_now,
+)
 
 
 class StoreError(Exception):
@@ -31,10 +42,67 @@ class VersionConflictError(StoreError):
 class InMemoryCommerceStore:
     def __init__(self) -> None:
         self._listings: dict[str, Listing] = {}
+        self._inventory: dict[str, InventorySnapshot] = {}
+        self._inventory_events: dict[str, InventorySyncResult] = {}
         self._receipts_by_idempotency_key: dict[str, ToolReceipt] = {}
 
     def seed_listing(self, listing: Listing) -> None:
         self._listings[listing.listing_id] = listing
+
+    def seed_inventory(self, snapshot: InventorySnapshot) -> None:
+        self._inventory[snapshot.sku] = snapshot
+
+    def get_inventory(self, *, tenant_id: str, sku: str) -> InventorySnapshot:
+        snapshot = self._inventory.get(sku)
+        if snapshot is None:
+            raise NotFoundError(f"inventory for {sku} was not found")
+        if snapshot.tenant_id != tenant_id:
+            raise TenantAccessError("inventory belongs to another tenant")
+        return snapshot.model_copy(deep=True)
+
+    def apply_inventory_event(self, *, event: InventorySyncEvent) -> InventorySyncResult:
+        prior = self._inventory_events.get(event.event_id)
+        if prior is not None:
+            return prior.model_copy(update={"disposition": InventorySyncDisposition.DUPLICATE})
+
+        current = self.get_inventory(tenant_id=event.tenant_id, sku=event.sku)
+        if event.source_sequence <= current.last_source_sequence:
+            result = InventorySyncResult(
+                disposition=InventorySyncDisposition.STALE,
+                snapshot=current,
+                message="Ignored an out-of-order source snapshot without overwriting newer stock.",
+            )
+            self._inventory_events[event.event_id] = result
+            return result.model_copy(deep=True)
+
+        updated = current.model_copy(
+            update={
+                "available_quantity": event.available_quantity,
+                "version": current.version + 1,
+                "last_source_sequence": event.source_sequence,
+                "updated_at": utc_now(),
+            }
+        )
+        assert_inventory_snapshot_is_safe(updated)
+        self._inventory[event.sku] = updated
+        receipt = ToolReceipt(
+            tool="apply_inventory_event",
+            tenant_id=event.tenant_id,
+            entity_id=event.sku,
+            entity_version_before=current.version,
+            entity_version_after=updated.version,
+            idempotency_key=event.event_id,
+            postconditions={"inventory_non_negative": updated.available_quantity >= 0},
+            latency_ms=0,
+        )
+        result = InventorySyncResult(
+            disposition=InventorySyncDisposition.APPLIED,
+            snapshot=updated,
+            receipt=receipt,
+            message="Applied the newer source snapshot and recorded an idempotent receipt.",
+        )
+        self._inventory_events[event.event_id] = result
+        return result.model_copy(deep=True)
 
     def get_listing(self, *, tenant_id: str, listing_id: str) -> Listing:
         listing = self._listings.get(listing_id)
