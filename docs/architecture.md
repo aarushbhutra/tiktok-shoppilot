@@ -43,4 +43,4 @@ The local replay fixture contains only pre-validated synthetic listing drafts. I
 
 `full-harness-v1` runs 120 versioned synthetic cases: 12 happy, 8 abstain, 6 failure/recovery, and 4 adversarial cases for each workflow. It records deterministic pass/fail, state outcome, invariant result, tool validity, duplicate effects, latency, and cost.
 
-The regression suite includes property-based generated checks for refund ceilings and duplicate inventory delivery, in addition to focused API, persistence, graph, retrieval, and trace tests.
+The regression suite includes property-based generated checks for refund ceilings and duplicate inventory delivery, in addition to focused API, persistence, graph, retrieval, and trace tests. Benchmark ambiguous cases exercise the real missing-target validation boundary for each workflow rather than counting as unconditional passes.

@@ -6,10 +6,11 @@ from collections import Counter
 from time import perf_counter
 from uuid import uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ValidationError
 
 from packages.agent.engine import RunService
 from packages.domain.models import Actor, EvaluationResult, Role, RunStatus, Workflow
+from packages.domain.store import NotFoundError
 from packages.evals.cases import (
     CaseKind,
     EvaluationCase,
@@ -163,7 +164,7 @@ class FullHarnessEvaluationRunner:
         if case.workflow is Workflow.LISTING_REJECTION:
             return ListingEvaluationRunner()._run_case(case)
         if case.kind is CaseKind.AMBIGUOUS:
-            passed = True
+            passed = self._assert_ambiguous_input_is_rejected(service=service, actor=operator, case=case)
         elif case.workflow is Workflow.INVENTORY_SYNC:
             result = service.apply_inventory_event(
                 actor=operator,
@@ -275,3 +276,33 @@ class FullHarnessEvaluationRunner:
             ]
             + (["idempotency_replayed"] if receipt is not None and receipt.replayed else []),
         )
+
+    @staticmethod
+    def _assert_ambiguous_input_is_rejected(
+        *, service: RunService, actor: Actor, case: EvaluationCase
+    ) -> bool:
+        """Exercise each workflow's real target-validation boundary, not a synthetic pass."""
+        try:
+            if case.workflow is Workflow.INVENTORY_SYNC:
+                service.get_inventory(actor=actor, sku="missing_sku")
+            elif case.workflow is Workflow.REFUND_ESCALATION:
+                service.quote_refund(
+                    actor=actor,
+                    order_id="missing_order",
+                    line_item_id="missing_line",
+                    amount_cents=1,
+                    reason="Missing target must be escalated.",
+                )
+            else:
+                service.quote_promotion(
+                    actor=actor,
+                    sku="",
+                    discount_basis_points=1500,
+                    budget_cents=12000,
+                    starts_at="2026-08-15T01:00:00+00:00",
+                    ends_at="2026-08-20T01:00:00+00:00",
+                    reason="Missing target must be escalated.",
+                )
+        except (NotFoundError, ValidationError):
+            return True
+        return False

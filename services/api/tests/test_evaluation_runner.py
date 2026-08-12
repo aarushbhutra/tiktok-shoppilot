@@ -56,3 +56,6 @@ def test_full_harness_has_120_cases_across_all_workflows() -> None:
         "refund_escalation": 30,
         "promotion_setup": 30,
     }
+    ambiguous = [result for result in report.results if "kind=ambiguous" in result.notes]
+    assert len(ambiguous) == 32
+    assert all(result.passed and result.state_diff_ok for result in ambiguous)
