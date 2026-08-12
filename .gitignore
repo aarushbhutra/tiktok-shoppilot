@@ -21,6 +21,8 @@ dist/
 .mypy_cache/
 .ruff_cache/
 .playwright-mcp/
+apps/web/test-results/
+apps/web/playwright-report/
 shoppilot-local-console.png
 coverage/
 htmlcov/

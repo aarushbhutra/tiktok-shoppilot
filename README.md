@@ -41,6 +41,13 @@ The full deterministic benchmark has 120 cases (30 per workflow) and runs withou
 
    Obtain an engineer dev token via `POST /v1/dev/tokens`, then call `POST /v1/evals` with `{ "suite": "full-harness-v1", "configuration": "full_harness" }`.
 
+6. Run the browser accessibility smoke (it starts the local API and console):
+
+   ```powershell
+   Set-Location apps\web
+   npm run test:e2e
+   ```
+
 Docker Compose provisions the intended Postgres/pgvector and Redis services once Docker Desktop is available:
 
 ```powershell
