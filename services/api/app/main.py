@@ -13,6 +13,7 @@ from packages.evals.service import EvaluationService
 from packages.observability.tracing import LocalTraceStore
 from packages.persistence.audit import AuditStore
 from packages.persistence.commerce import SqlCommerceStore
+from packages.persistence.runs import RunStore
 from packages.tools.runtime import create_failure_registry
 
 from services.api.app.config import get_settings
@@ -33,6 +34,7 @@ async def lifespan(app: FastAPI):
             )
         )
     app.state.audit_store = AuditStore(settings.audit_database_url)
+    app.state.run_store = RunStore(settings.audit_database_url)
     app.state.trace_store = LocalTraceStore()
     commerce_store = (
         SqlCommerceStore(settings.commerce_database_url) if settings.commerce_database_url else None
@@ -44,6 +46,7 @@ async def lifespan(app: FastAPI):
         store=commerce_store,
         planner=planner,
         audit_store=app.state.audit_store,
+        run_store=app.state.run_store,
         trace_store=app.state.trace_store,
         failure_registry=failure_registry,
     )

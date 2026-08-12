@@ -38,6 +38,7 @@ from packages.domain.models import (
 from packages.domain.store import InMemoryCommerceStore, NotFoundError, TenantAccessError
 from packages.observability.tracing import LocalTraceStore
 from packages.persistence.audit import AuditStore
+from packages.persistence.runs import RunStore
 from packages.retrieval.policy import retrieve_listing_policy
 from packages.tools.runtime import FailureRegistry, InMemoryFailureRegistry
 
@@ -66,6 +67,7 @@ class RunService:
         audit_store: AuditStore | None = None,
         trace_store: LocalTraceStore | None = None,
         failure_registry: FailureRegistry | None = None,
+        run_store: RunStore | None = None,
     ) -> None:
         self._store = store or InMemoryCommerceStore()
         self._planner = planner or ListingPlanner()
@@ -75,6 +77,7 @@ class RunService:
             planner=self._planner, verifier=self._verifier, trace_store=trace_store
         )
         self._audit_store = audit_store
+        self._run_store = run_store
         self._runs: dict[str, AgentRun] = {}
         self._refund_plans: dict[str, RefundPlan] = {}
         self._promotion_plans: dict[str, PromotionPlan] = {}
@@ -394,7 +397,7 @@ class RunService:
         return self._copy(run)
 
     def get_run(self, *, actor: Actor, run_id: str) -> AgentRun:
-        run = self._runs.get(run_id)
+        run = self._load_run(run_id=run_id)
         if run is None:
             raise NotFoundError(f"run {run_id} was not found")
         if run.tenant_id != actor.tenant_id:
@@ -532,7 +535,7 @@ class RunService:
         )
 
     def _run_for_actor(self, *, actor: Actor, run_id: str) -> AgentRun:
-        run = self._runs.get(run_id)
+        run = self._load_run(run_id=run_id)
         if run is None:
             raise NotFoundError(f"run {run_id} was not found")
         if run.tenant_id != actor.tenant_id:
@@ -559,6 +562,8 @@ class RunService:
             detail=message,
         )
         run.audit_events.append(audit_event)
+        if self._run_store is not None:
+            self._run_store.save(run)
         if self._audit_store is not None:
             self._audit_store.record(audit_event)
 
@@ -587,6 +592,14 @@ class RunService:
                     detail=detail,
                 )
             )
+
+    def _load_run(self, *, run_id: str) -> AgentRun | None:
+        run = self._runs.get(run_id)
+        if run is None and self._run_store is not None:
+            run = self._run_store.get(run_id=run_id)
+            if run is not None:
+                self._runs[run_id] = run
+        return run
 
     @staticmethod
     def _copy(run: AgentRun) -> AgentRun:
