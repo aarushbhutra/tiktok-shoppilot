@@ -4,7 +4,9 @@ ShopPilot is a local-first, transaction-safe merchant-operations agent simulator
 
 ## Current milestone
 
-The first vertical slice handles a rejected listing: it gathers versioned policy evidence, creates a typed repair plan, requires approval for the listing write, enforces deterministic invariants, records an audit trail, and verifies the result. The benchmark and failure-recovery path are implemented alongside the slice.
+The local simulator supports all four protected workflows: listing repair, inventory reconciliation, refund approval, and promotion setup. Every consequential write uses tenant scope, deterministic invariants, exact-plan approval where required, optimistic version checks or source ordering, idempotency, and a receipt.
+
+The full deterministic benchmark has 120 cases (30 per workflow) and runs without paid model calls. The browser console exposes each workflow locally. Persistence is deliberately in-memory for this local simulator revision; the Compose Postgres/Redis services are available as the next persistence milestone, not claimed as the current system of record.
 
 ## Local setup
 
@@ -21,11 +23,23 @@ The first vertical slice handles a rejected listing: it gathers versioned policy
    C:\path\to\python3.12\python.exe -m uvicorn services.api.app.main:app --reload --port 8000
    ```
 
-4. Run the test suite:
+4. In a second terminal, run the operator console:
+
+   ```powershell
+   Set-Location apps\web
+   npm install
+   npm run dev
+   ```
+
+   Open `http://localhost:3000`.
+
+5. Run the test suite and full benchmark:
 
    ```powershell
    C:\path\to\python3.12\python.exe -m pytest
    ```
+
+   Obtain an engineer dev token via `POST /v1/dev/tokens`, then call `POST /v1/evals` with `{ "suite": "full-harness-v1", "configuration": "full_harness" }`.
 
 Docker Compose provisions the intended Postgres/pgvector and Redis services once Docker Desktop is available:
 
@@ -34,3 +48,5 @@ docker compose up --build
 ```
 
 No deployment is configured or performed in this milestone.
+
+See [architecture](docs/architecture.md), [local runbook](docs/local-runbook.md), and [threat model](docs/threat-model.md) for the local safety contracts and verification flow.
