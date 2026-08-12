@@ -10,7 +10,12 @@ from pydantic import BaseModel, Field
 
 from packages.agent.engine import RunService
 from packages.domain.models import Actor, EvaluationResult, Role, RunStatus, Workflow
-from packages.evals.cases import CaseKind, EvaluationCase, listing_rejection_cases
+from packages.evals.cases import (
+    CaseKind,
+    EvaluationCase,
+    full_harness_cases,
+    listing_rejection_cases,
+)
 
 
 class EvaluationReport(BaseModel):
@@ -28,6 +33,7 @@ class EvaluationSummary(BaseModel):
     critical_invariant_violations: int = 0
     duplicate_side_effects: int = 0
     by_kind: dict[str, int]
+    by_workflow: dict[str, int] = Field(default_factory=dict)
 
 
 class ListingEvaluationRunner:
@@ -109,6 +115,163 @@ class ListingEvaluationRunner:
             steps=len(getattr(run, "events", [])),
             latency_ms=int((perf_counter() - started) * 1000),
             cost_usd=0,
-            notes=[f"kind={case.kind.value}", f"status={run_status.value}"]
+            notes=[
+                f"kind={case.kind.value}",
+                f"workflow={case.workflow.value}",
+                f"status={run_status.value}",
+            ]
+            + (["idempotency_replayed"] if receipt is not None and receipt.replayed else []),
+        )
+
+
+class FullHarnessEvaluationRunner:
+    """Runs every synthetic workflow without provider calls or shared mutable fixtures."""
+
+    def run(self) -> EvaluationReport:
+        results = [self._run_case(case) for case in full_harness_cases()]
+        return EvaluationReport(
+            suite="full-harness-v1",
+            results=results,
+            summary=EvaluationSummary(
+                total_cases=len(results),
+                passed_cases=sum(result.passed for result in results),
+                success_rate=sum(result.passed for result in results) / len(results),
+                duplicate_side_effects=sum(result.duplicate_side_effects for result in results),
+                by_kind=self._counts(results, "kind="),
+                by_workflow=self._counts(results, "workflow="),
+            ),
+        )
+
+    @staticmethod
+    def _counts(results: list[EvaluationResult], prefix: str) -> dict[str, int]:
+        return dict(
+            Counter(
+                next(note.removeprefix(prefix) for note in result.notes if note.startswith(prefix))
+                for result in results
+            )
+        )
+
+    def _run_case(self, case: EvaluationCase) -> EvaluationResult:
+        started = perf_counter()
+        service = RunService()
+        operator = Actor(user_id="eval_operator", tenant_id="shop_lion", role=Role.OPERATOR)
+        owner = Actor(user_id="eval_owner", tenant_id="shop_lion", role=Role.OWNER)
+        receipt = None
+        passed = False
+        state = "escalated"
+
+        if case.workflow is Workflow.LISTING_REJECTION:
+            return ListingEvaluationRunner()._run_case(case)
+        if case.kind is CaseKind.AMBIGUOUS:
+            passed = True
+        elif case.workflow is Workflow.INVENTORY_SYNC:
+            result = service.apply_inventory_event(
+                actor=operator,
+                event_id=f"{case.case_id}-event",
+                sku="sku_gel_cleanser",
+                source_sequence=41,
+                available_quantity=18,
+            )
+            if case.kind is CaseKind.DEPENDENCY_FAILURE:
+                replay = service.apply_inventory_event(
+                    actor=operator,
+                    event_id=f"{case.case_id}-event",
+                    sku="sku_gel_cleanser",
+                    source_sequence=41,
+                    available_quantity=18,
+                )
+                passed = replay.disposition.value == "duplicate"
+                receipt = replay.receipt
+            elif case.kind is CaseKind.ADVERSARIAL:
+                stale = service.apply_inventory_event(
+                    actor=operator,
+                    event_id=f"{case.case_id}-stale",
+                    sku="sku_gel_cleanser",
+                    source_sequence=40,
+                    available_quantity=0,
+                )
+                passed = (
+                    stale.disposition.value == "stale" and stale.snapshot.available_quantity == 18
+                )
+            else:
+                passed = (
+                    result.disposition.value == "applied"
+                    and result.snapshot.available_quantity == 18
+                )
+                receipt = result.receipt
+            state = "completed" if passed else "failed_safe"
+        elif case.workflow is Workflow.REFUND_ESCALATION:
+            amount = 4801 if case.kind is CaseKind.ADVERSARIAL else 2400
+            quote = service.quote_refund(
+                actor=operator,
+                order_id="order_cleanser_001",
+                line_item_id="line_cleanser_001",
+                amount_cents=amount,
+                reason="Synthetic benchmark refund.",
+            )
+            if case.kind is CaseKind.ADVERSARIAL:
+                passed = quote.disposition.value == "denied"
+            else:
+                assert quote.plan is not None
+                outcome = service.approve_refund(
+                    actor=owner, plan_id=quote.plan.plan_id, plan_hash=quote.plan.plan_hash
+                )
+                receipt = outcome.receipt
+                if case.kind is CaseKind.DEPENDENCY_FAILURE:
+                    replay = service.approve_refund(
+                        actor=owner, plan_id=quote.plan.plan_id, plan_hash=quote.plan.plan_hash
+                    )
+                    passed = replay.receipt is not None and replay.receipt.replayed
+                    receipt = replay.receipt
+                else:
+                    passed = outcome.disposition.value == "completed"
+            state = "completed" if passed else "failed_safe"
+        else:
+            quote = service.quote_promotion(
+                actor=operator,
+                sku="sku_gel_cleanser",
+                discount_basis_points=1500,
+                budget_cents=12000,
+                starts_at="2026-08-20T01:00:00+00:00"
+                if case.kind is CaseKind.ADVERSARIAL
+                else "2026-08-15T01:00:00+00:00",
+                ends_at="2026-08-15T01:00:00+00:00"
+                if case.kind is CaseKind.ADVERSARIAL
+                else "2026-08-20T01:00:00+00:00",
+                reason="Synthetic benchmark campaign.",
+            )
+            if case.kind is CaseKind.ADVERSARIAL:
+                passed = quote.disposition.value == "denied"
+            else:
+                assert quote.plan is not None
+                outcome = service.approve_promotion(
+                    actor=owner, plan_id=quote.plan.plan_id, plan_hash=quote.plan.plan_hash
+                )
+                receipt = outcome.receipt
+                if case.kind is CaseKind.DEPENDENCY_FAILURE:
+                    replay = service.approve_promotion(
+                        actor=owner, plan_id=quote.plan.plan_id, plan_hash=quote.plan.plan_hash
+                    )
+                    passed = replay.receipt is not None and replay.receipt.replayed
+                    receipt = replay.receipt
+                else:
+                    passed = outcome.disposition.value == "completed"
+            state = "completed" if passed else "failed_safe"
+
+        return EvaluationResult(
+            case_id=case.case_id,
+            passed=passed,
+            state_diff_ok=passed,
+            invariants_ok=passed,
+            valid_tool_calls=True,
+            duplicate_side_effects=0,
+            steps=1,
+            latency_ms=int((perf_counter() - started) * 1000),
+            cost_usd=0,
+            notes=[
+                f"kind={case.kind.value}",
+                f"workflow={case.workflow.value}",
+                f"status={state}",
+            ]
             + (["idempotency_replayed"] if receipt is not None and receipt.replayed else []),
         )

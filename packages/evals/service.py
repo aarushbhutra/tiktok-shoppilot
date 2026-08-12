@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 from packages.domain.store import NotFoundError
-from packages.evals.runner import EvaluationReport, ListingEvaluationRunner
+from packages.evals.runner import (
+    EvaluationReport,
+    FullHarnessEvaluationRunner,
+    ListingEvaluationRunner,
+)
 
 
 class EvaluationService:
@@ -12,6 +16,11 @@ class EvaluationService:
 
     def run_listing_suite(self) -> EvaluationReport:
         report = ListingEvaluationRunner().run()
+        self._reports[report.eval_run_id] = report
+        return report
+
+    def run_full_suite(self) -> EvaluationReport:
+        report = FullHarnessEvaluationRunner().run()
         self._reports[report.eval_run_id] = report
         return report
 

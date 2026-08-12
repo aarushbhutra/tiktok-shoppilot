@@ -61,7 +61,7 @@ class InjectFailureRequest(BaseModel):
 
 
 class CreateEvaluationRequest(BaseModel):
-    suite: Literal["listing-rejection-v1"] = "listing-rejection-v1"
+    suite: Literal["listing-rejection-v1", "full-harness-v1"] = "full-harness-v1"
     configuration: Literal["full_harness"] = "full_harness"
 
 
@@ -274,7 +274,11 @@ def create_evaluation(
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN, detail="evaluation access is restricted"
         )
-    return service.run_listing_suite()
+    return (
+        service.run_full_suite()
+        if payload.suite == "full-harness-v1"
+        else service.run_listing_suite()
+    )
 
 
 @router.get("/evals/{eval_run_id}/report", response_model=EvaluationReport)
