@@ -14,7 +14,7 @@ Browser console / API request
   -> receipt + postcondition verification
 ```
 
-The listing-repair planning path is a typed LangGraph with only two pre-approval nodes: `plan` then `verify`. The graph is deliberately tool-free; commerce tools remain outside it and are only callable after the verifier and an exact owner approval. The model adapter may draft a listing diagnosis or candidate description only. It cannot select tools, bypass policy evidence, expand permissions, approve a write, or alter deterministic invariant checks. Invalid, unavailable, or unsafe model output falls back to a fixed safe draft.
+The listing-repair planning path is a typed LangGraph with only two pre-approval nodes: `plan` then `verify`. Each run uses its ID as the LangGraph checkpoint thread ID, retaining inspectable planning checkpoints during the local process; the SQL run snapshot preserves the approval boundary across a process restart. The graph is deliberately tool-free; commerce tools remain outside it and are only callable after the verifier and an exact owner approval. The model adapter may draft a listing diagnosis or candidate description only. It cannot select tools, bypass policy evidence, expand permissions, approve a write, or alter deterministic invariant checks. Invalid, unavailable, or unsafe model output falls back to a fixed safe draft.
 
 ## Workflow contracts
 

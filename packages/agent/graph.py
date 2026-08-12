@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import TypedDict
 
+from langgraph.checkpoint.memory import InMemorySaver
 from langgraph.graph import END, START, StateGraph
 
 from packages.agent.planner import ListingPlanner
@@ -34,21 +35,33 @@ class ListingPlanningGraph:
         self._planner = planner
         self._verifier = verifier
         self._trace_store = trace_store
+        self._checkpointer = InMemorySaver()
         workflow = StateGraph(ListingPlanningState)
         workflow.add_node("plan", self._plan)
         workflow.add_node("verify", self._verify)
         workflow.add_edge(START, "plan")
         workflow.add_edge("plan", "verify")
         workflow.add_edge("verify", END)
-        self._app = workflow.compile()
+        self._app = workflow.compile(checkpointer=self._checkpointer)
 
     def run(
-        self, *, actor: Actor, listing: Listing, citations: list[PolicyCitation]
+        self,
+        *,
+        actor: Actor,
+        listing: Listing,
+        citations: list[PolicyCitation],
+        thread_id: str,
     ) -> AgentPlan:
         state = self._app.invoke(
-            {"actor": actor, "listing": listing, "citations": citations}
+            {"actor": actor, "listing": listing, "citations": citations},
+            {"configurable": {"thread_id": thread_id}},
         )
         return state["plan"]
+
+    def checkpoint_count(self, *, thread_id: str) -> int:
+        return len(
+            list(self._app.get_state_history({"configurable": {"thread_id": thread_id}}))
+        )
 
     def _plan(self, state: ListingPlanningState) -> dict[str, AgentPlan]:
         if self._trace_store is not None:

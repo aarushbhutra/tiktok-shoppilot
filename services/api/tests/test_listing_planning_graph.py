@@ -26,11 +26,13 @@ def test_typed_planning_graph_returns_verified_plan_without_commerce_store() -> 
         actor=Actor(user_id="operator_lee", tenant_id="shop_lion", role=Role.OPERATOR),
         listing=listing,
         citations=retrieve_listing_policy(listing),
+        thread_id="graph-test-safe",
     )
 
     assert plan.tenant_id == listing.tenant_id
     assert plan.listing_patch is not None
     assert any(step.requires_approval for step in plan.steps)
+    assert graph.checkpoint_count(thread_id="graph-test-safe") >= 3
 
 
 def test_typed_planning_graph_stops_before_a_plan_with_wrong_tenant_can_escape() -> None:
@@ -42,6 +44,7 @@ def test_typed_planning_graph_stops_before_a_plan_with_wrong_tenant_can_escape()
             actor=Actor(user_id="operator_lee", tenant_id="shop_other", role=Role.OPERATOR),
             listing=listing,
             citations=retrieve_listing_policy(listing),
+            thread_id="graph-test-cross-tenant",
         )
     except PlanVerificationError as error:
         assert error.code == "tenant_scope_mismatch"

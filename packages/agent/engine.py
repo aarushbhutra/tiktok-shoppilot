@@ -382,7 +382,9 @@ class RunService:
         run.listing_id = target_listing_id
         citations = retrieve_listing_policy(listing, trace_store=self._trace_store)
         self._record(run, RunStatus.CONTEXT_READY, "Retrieved versioned Singapore policy evidence.")
-        plan = self._listing_graph.run(actor=actor, listing=listing, citations=citations)
+        plan = self._listing_graph.run(
+            actor=actor, listing=listing, citations=citations, thread_id=run.run_id
+        )
         run.plan = plan
         self._record(
             run, RunStatus.PLANNED, "Created a typed repair plan without calling commerce tools."
