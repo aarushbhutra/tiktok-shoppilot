@@ -6,7 +6,7 @@ ShopPilot is a local-first, transaction-safe merchant-operations agent simulator
 
 The local simulator supports all four protected workflows: listing repair, inventory reconciliation, refund approval, and promotion setup. Every consequential write uses tenant scope, deterministic invariants, exact-plan approval where required, optimistic version checks or source ordering, idempotency, and a receipt.
 
-The full deterministic benchmark has 120 cases (30 per workflow) and runs without paid model calls. The browser console exposes each workflow locally. Audit traces persist locally in SQLite by default (and can use Postgres in Compose); synthetic commerce state is still deliberately in-memory for reproducible simulator runs.
+The full deterministic benchmark has 120 cases (30 per workflow) and runs without paid model calls. The browser console exposes each workflow locally. Audit traces persist locally in SQLite by default. Set `SHOPPILOT_COMMERCE_DATABASE_URL` to use the SQLModel commerce store; Compose wires both stores to Postgres. The in-memory store remains the default direct-run mode for reproducible simulator runs.
 
 ## Local setup
 

@@ -31,6 +31,7 @@ services:
     environment:
       SHOPPILOT_DATABASE_URL: postgresql://shoppilot:shoppilot@postgres:5432/shoppilot
       SHOPPILOT_AUDIT_DATABASE_URL: postgresql+psycopg://shoppilot:shoppilot@postgres:5432/shoppilot
+      SHOPPILOT_COMMERCE_DATABASE_URL: postgresql+psycopg://shoppilot:shoppilot@postgres:5432/shoppilot
       SHOPPILOT_REDIS_URL: redis://redis:6379/0
     ports:
       - "8000:8000"

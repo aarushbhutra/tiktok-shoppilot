@@ -26,6 +26,9 @@ class Settings(BaseSettings):
         default="sqlite:///./data/shoppilot-audit.db",
         validation_alias="SHOPPILOT_AUDIT_DATABASE_URL",
     )
+    commerce_database_url: str = Field(
+        default="", validation_alias="SHOPPILOT_COMMERCE_DATABASE_URL"
+    )
 
     @property
     def cors_origin_list(self) -> list[str]:

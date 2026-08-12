@@ -27,7 +27,7 @@ The model adapter may draft a listing diagnosis or candidate description only. I
 
 ## State and infrastructure status
 
-The current application persists append-only tenant-scoped audit events in SQLite by default, with a Postgres-compatible connection configured for Compose. Synthetic commerce state uses the deterministic `InMemoryCommerceStore` for reproducibility and test isolation. `compose.yaml` provides Postgres/pgvector and Redis containers, but the application does not yet persist listings, inventory, orders, refunds, or campaigns to either service. This is intentional and documented so the demo does not overstate its storage guarantees.
+The current application persists append-only tenant-scoped audit events in SQLite by default, with a Postgres-compatible connection configured for Compose. Synthetic commerce state uses the deterministic `InMemoryCommerceStore` by default for reproducibility and test isolation. `SqlCommerceStore` persists listings, inventory, orders, receipts, and campaigns as SQLModel documents when `SHOPPILOT_COMMERCE_DATABASE_URL` is supplied; Compose supplies that Postgres URL. Docker validation remains pending local Docker access.
 
 ## Evaluation
 
