@@ -36,6 +36,25 @@ type Run = {
   events: RunEvent[];
 };
 
+type ProtectedQuote = {
+  disposition: string;
+  message: string;
+  plan?: {
+    plan_id: string;
+    plan_hash: string;
+    sku?: string;
+    order_id?: string;
+    line_item_id?: string;
+    amount_cents?: number;
+    discount_basis_points?: number;
+    budget_cents?: number;
+    starts_at?: string;
+    ends_at?: string;
+    reason: string;
+  };
+  receipt?: Run["receipt"];
+};
+
 const API_URL = process.env.NEXT_PUBLIC_API_URL ?? "http://localhost:8000";
 
 async function api<T>(path: string, options: RequestInit = {}, token?: string): Promise<T> {
@@ -64,6 +83,9 @@ export default function OperatorConsole() {
   const [issues, setIssues] = useState<Listing[]>([]);
   const [selectedIssue, setSelectedIssue] = useState<Listing | null>(null);
   const [run, setRun] = useState<Run | null>(null);
+  const [quote, setQuote] = useState<ProtectedQuote | null>(null);
+  const [quoteKind, setQuoteKind] = useState<"refund" | "promotion" | null>(null);
+  const [inventoryMessage, setInventoryMessage] = useState("");
   const [notice, setNotice] = useState("Connecting to local ShopPilot…");
   const [busy, setBusy] = useState(false);
 
@@ -163,6 +185,73 @@ export default function OperatorConsole() {
     }
   }
 
+  async function syncInventory() {
+    if (!operatorToken) return;
+    setBusy(true);
+    try {
+      const result = await api<{ disposition: string; snapshot: { available_quantity: number } }>(
+        "/v1/inventory/events",
+        {
+          method: "POST",
+          body: JSON.stringify({
+            event_id: `console-${crypto.randomUUID()}`,
+            sku: "sku_gel_cleanser",
+            source_sequence: Date.now(),
+            available_quantity: 18,
+          }),
+        },
+        operatorToken,
+      );
+      setInventoryMessage(`${statusLabel(result.disposition)}: ${result.snapshot.available_quantity} units available.`);
+      setNotice("Inventory source event was reconciled with version and duplicate protection.");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Inventory reconciliation failed.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function startQuote(kind: "refund" | "promotion") {
+    if (!operatorToken) return;
+    setBusy(true);
+    try {
+      const payload = kind === "refund"
+        ? { order_id: "order_cleanser_001", line_item_id: "line_cleanser_001", amount_cents: 2400, reason: "Synthetic damaged-item scenario." }
+        : { sku: "sku_gel_cleanser", discount_basis_points: 1500, budget_cents: 12000, starts_at: "2026-08-15T09:00:00+08:00", ends_at: "2026-08-20T09:00:00+08:00", reason: "Synthetic Singapore launch promotion." };
+      const nextQuote = await api<ProtectedQuote>(
+        `/v1/${kind === "refund" ? "refunds" : "promotions"}/quotes`,
+        { method: "POST", body: JSON.stringify(payload) },
+        operatorToken,
+      );
+      setRun(null);
+      setQuoteKind(kind);
+      setQuote(nextQuote);
+      setNotice(nextQuote.message);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not prepare the protected action.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function approveQuote() {
+    if (!quote?.plan || !quoteKind || !ownerToken) return;
+    setBusy(true);
+    try {
+      const nextQuote = await api<ProtectedQuote>(
+        `/v1/${quoteKind === "refund" ? "refunds" : "promotions"}/${quote.plan.plan_id}/approve`,
+        { method: "POST", body: JSON.stringify({ plan_hash: quote.plan.plan_hash }) },
+        ownerToken,
+      );
+      setQuote(nextQuote);
+      setNotice(nextQuote.message);
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Approval could not complete the protected action.");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <main className="paper-grain min-h-screen px-4 py-5 text-[var(--ink)] sm:px-7 lg:px-10">
       <header className="mx-auto flex max-w-[1680px] flex-col gap-5 border-b border-[var(--line)] pb-5 lg:flex-row lg:items-end lg:justify-between">
@@ -199,6 +288,15 @@ export default function OperatorConsole() {
             {issues.length === 0 && <p className="py-10 text-center text-sm text-[var(--ink-muted)]">No rejected listings remain in this local shop.</p>}
           </div>
           <button type="button" disabled={!selectedIssue || busy} onClick={() => void startRun()} className="mt-5 w-full bg-[var(--navy)] px-4 py-3 text-sm font-bold text-white transition hover:bg-[#1c365f] disabled:cursor-not-allowed disabled:opacity-45">{busy ? "Working…" : "Inspect and plan repair"}</button>
+          <div className="mt-5 border-t border-[var(--line)] pt-4">
+            <p className="mono text-[10px] font-bold tracking-[0.14em] text-[var(--ink-muted)]">OTHER PROTECTED FLOWS</p>
+            <div className="mt-3 grid gap-2">
+              <button type="button" disabled={busy} onClick={() => void syncInventory()} className="border border-[var(--line)] bg-white px-3 py-2 text-left text-sm font-bold hover:border-[var(--navy)] disabled:opacity-50">Reconcile inventory event</button>
+              <button type="button" disabled={busy} onClick={() => void startQuote("refund")} className="border border-[var(--line)] bg-white px-3 py-2 text-left text-sm font-bold hover:border-[var(--navy)] disabled:opacity-50">Prepare refund approval</button>
+              <button type="button" disabled={busy} onClick={() => void startQuote("promotion")} className="border border-[var(--line)] bg-white px-3 py-2 text-left text-sm font-bold hover:border-[var(--navy)] disabled:opacity-50">Prepare campaign approval</button>
+            </div>
+            {inventoryMessage && <p className="mt-3 text-xs leading-5 text-[var(--safe)]">{inventoryMessage}</p>}
+          </div>
           <p className="mt-3 text-xs leading-5 text-[var(--ink-muted)]">No write begins from this panel. Starting a run only gathers evidence and verifies a plan.</p>
         </section>
 
@@ -224,7 +322,14 @@ export default function OperatorConsole() {
         <section className="panel min-h-[620px] p-4" aria-labelledby="evidence-heading">
           <p className="mono text-[11px] tracking-[0.16em] text-[var(--ink-muted)]">03 / EVIDENCE & ACTION</p>
           <h2 id="evidence-heading" className="mt-1 text-lg font-bold">Approval inspector</h2>
-          {!run && <p className="mt-12 text-sm leading-6 text-[var(--ink-muted)]">The inspector will show policy provenance, a field-level patch, action scope, and an approval control when a verified plan is ready.</p>}
+          {!run && !quote && <p className="mt-12 text-sm leading-6 text-[var(--ink-muted)]">The inspector will show policy provenance, a field-level patch, action scope, and an approval control when a verified plan is ready.</p>}
+          {quote && <>
+            <div className="mt-5 rounded-sm bg-[var(--navy-soft)] p-4"><p className="mono text-[10px] font-bold tracking-[0.14em] text-[var(--navy)]">{quoteKind === "refund" ? "REFUND ELIGIBILITY" : "CAMPAIGN SIMULATION"}</p><p className="mt-3 text-sm leading-6">{quote.message}</p></div>
+            {quote.plan && <div className="mt-5 border border-[var(--line)] bg-white p-3 text-sm"><p className="text-xs font-bold text-[var(--ink-muted)]">PROPOSED ACTION</p>{quoteKind === "refund" ? <><p className="mt-2">Order <span className="font-bold">{quote.plan.order_id}</span> / line {quote.plan.line_item_id}</p><p className="mt-2 text-[var(--safe)]">Refund ${((quote.plan.amount_cents ?? 0) / 100).toFixed(2)} SGD</p></> : <><p className="mt-2">{((quote.plan.discount_basis_points ?? 0) / 100).toFixed(0)}% discount / ${((quote.plan.budget_cents ?? 0) / 100).toFixed(2)} SGD budget</p><p className="mt-2 text-[var(--ink-muted)]">{quote.plan.starts_at} → {quote.plan.ends_at}</p></>}</div>}
+            {quote.plan && <div className="mt-5 rounded-sm border border-[var(--line)] p-3"><p className="mono text-[10px] tracking-[0.14em] text-[var(--ink-muted)]">APPROVAL BINDING</p><p className="mt-2 text-sm">Scope: <span className="font-bold">{quoteKind} write</span></p><p className="mono mt-2 break-all text-[10px] text-[var(--ink-muted)]">{quote.plan.plan_hash}</p></div>}
+            {quote.disposition === "awaiting_approval" && quote.plan && <button type="button" disabled={busy} onClick={() => void approveQuote()} className="mt-5 w-full bg-[var(--signal)] px-4 py-3 text-sm font-bold text-white hover:bg-[#d75330] disabled:opacity-50">Approve exact {quoteKind} plan</button>}
+            {quote.receipt && <div className="mt-5 rounded-sm bg-[var(--safe-soft)] p-4 text-sm"><p className="font-bold text-[var(--safe)]">Verified receipt</p><p className="mt-2">{quote.receipt.replayed ? "Duplicate delivery was reconciled safely." : "Protected write completed with postconditions passed."}</p></div>}
+          </>}
           {run && <>
             <div className="mt-5 rounded-sm bg-[var(--navy-soft)] p-4"><p className="mono text-[10px] font-bold tracking-[0.14em] text-[var(--navy)]">POLICY EVIDENCE</p>{run.plan?.citations.map((citation) => <div key={citation.document_id} className="mt-3 text-sm leading-5"><p className="font-bold">{citation.document_id} <span className="mono text-xs font-normal">v{citation.version}</span></p><p className="mt-1 text-[var(--ink-muted)]">{citation.excerpt}</p><p className="mt-2 mono text-[10px] tracking-[0.12em] text-[var(--ink-muted)]">MARKET / {citation.market}</p></div>)}</div>
             <div className="mt-5"><p className="mono text-[10px] font-bold tracking-[0.14em] text-[var(--ink-muted)]">FIELD-LEVEL PATCH</p><div className="mt-2 border border-[var(--line)] bg-white p-3"><p className="text-xs font-bold text-[var(--ink-muted)]">DESCRIPTION</p><p className="mt-2 text-sm leading-5 line-through decoration-[var(--signal)]">{activeIssue?.description}</p><p className="mt-3 text-sm leading-5 text-[var(--safe)]">{run.plan?.listing_patch?.description}</p></div></div>
