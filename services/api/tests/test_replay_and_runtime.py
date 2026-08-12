@@ -3,7 +3,12 @@ from packages.agent.planner import ListingPlanner
 from packages.agent.replay import RecordedReplayCatalog
 from packages.domain.models import Listing, ListingStatus
 from packages.retrieval.policy import retrieve_listing_policy
-from packages.tools.runtime import InMemoryFailureRegistry
+from packages.tools.runtime import (
+    InMemoryFailureRegistry,
+    RedisFailureRegistry,
+    create_failure_registry,
+)
+from redis.exceptions import RedisError
 
 
 class FailingModelClient:
@@ -51,3 +56,15 @@ def test_in_memory_runtime_lock_is_token_checked_and_fault_is_one_shot() -> None
 
 def test_unknown_listing_replay_keeps_the_deterministic_safe_fallback() -> None:
     assert RecordedReplayCatalog.local_default().find(listing_id="unknown") is None
+
+
+def test_unreachable_redis_falls_back_to_disposable_in_memory_runtime(monkeypatch) -> None:
+    def unavailable(cls, url: str):
+        del cls, url
+        raise RedisError("synthetic Redis outage")
+
+    monkeypatch.setattr(RedisFailureRegistry, "from_url", classmethod(unavailable))
+
+    runtime = create_failure_registry(redis_enabled=True, redis_url="redis://unavailable")
+
+    assert isinstance(runtime, InMemoryFailureRegistry)

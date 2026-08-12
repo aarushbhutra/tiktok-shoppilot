@@ -6,6 +6,7 @@ from typing import Protocol
 from uuid import uuid4
 
 from redis import Redis
+from redis.exceptions import RedisError
 
 
 class FailureRegistry(Protocol):
@@ -76,3 +77,13 @@ class RedisFailureRegistry:
         key = self._lock_key(run_id)
         if self._client.get(key) == token:
             self._client.delete(key)
+
+
+def create_failure_registry(*, redis_enabled: bool, redis_url: str) -> FailureRegistry:
+    """Use Redis when reachable; local safety still works without the cache."""
+    if not redis_enabled:
+        return InMemoryFailureRegistry()
+    try:
+        return RedisFailureRegistry.from_url(redis_url)
+    except RedisError:
+        return InMemoryFailureRegistry()

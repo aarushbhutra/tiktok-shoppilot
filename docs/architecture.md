@@ -37,7 +37,7 @@ The API creates in-memory OpenTelemetry spans for `http.request`, policy retriev
 
 ## Offline replay and runtime coordination
 
-The local replay fixture contains only pre-validated synthetic listing drafts. If OpenRouter is unavailable for that known demo input, the planner uses the recorded draft before its generic deterministic fallback. Redis is optional: when enabled by Compose it stores only short-lived fault flags and token-checked per-run execution locks. Losing Redis cannot lose approvals, audit history, entity state, receipts, or idempotency records; direct local runs use the equivalent in-memory coordination store.
+The local replay fixture contains only pre-validated synthetic listing drafts. If OpenRouter is unavailable for that known demo input, the planner uses the recorded draft before its generic deterministic fallback. Redis is optional: when enabled by Compose it stores only short-lived fault flags and token-checked per-run execution locks. If Redis is unavailable, the application automatically uses the equivalent in-memory coordination store. Losing Redis cannot lose approvals, audit history, entity state, receipts, or idempotency records.
 
 ## Evaluation
 
