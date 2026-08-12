@@ -27,7 +27,7 @@ The model adapter may draft a listing diagnosis or candidate description only. I
 
 ## State and infrastructure status
 
-The current application uses the deterministic `InMemoryCommerceStore` for local reproducibility and test isolation. `compose.yaml` provides Postgres/pgvector and Redis containers for the next persistence/retrieval milestone, but the app does not yet persist domain state to either service. This is intentional and documented so the demo does not overstate its storage guarantees.
+The current application persists append-only tenant-scoped audit events in SQLite by default, with a Postgres-compatible connection configured for Compose. Synthetic commerce state uses the deterministic `InMemoryCommerceStore` for reproducibility and test isolation. `compose.yaml` provides Postgres/pgvector and Redis containers, but the application does not yet persist listings, inventory, orders, refunds, or campaigns to either service. This is intentional and documented so the demo does not overstate its storage guarantees.
 
 ## Evaluation
 

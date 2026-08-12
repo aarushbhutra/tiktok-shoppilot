@@ -24,6 +24,7 @@ dist/
 shoppilot-local-console.png
 coverage/
 htmlcov/
+data/
 .DS_Store
 
 # Local infrastructure state

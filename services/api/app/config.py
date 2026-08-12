@@ -22,6 +22,10 @@ class Settings(BaseSettings):
     cors_origins: str = Field(
         default="http://localhost:3000", validation_alias="SHOPPILOT_CORS_ORIGINS"
     )
+    audit_database_url: str = Field(
+        default="sqlite:///./data/shoppilot-audit.db",
+        validation_alias="SHOPPILOT_AUDIT_DATABASE_URL",
+    )
 
     @property
     def cors_origin_list(self) -> list[str]:

@@ -21,5 +21,5 @@
 ## Residual risks and local-only constraints
 
 - Dev JWT issuance is intentionally open in the local simulator and must not be exposed publicly.
-- State is in-memory; restart clears it. Postgres/Redis compose services are not yet wired to the application.
+- Commerce state is in-memory and clears on restart. Append-only local audit traces persist in SQLite; Postgres/Redis are not yet wired to commerce state.
 - Full provider observability, durable audit retention, and performance/load gates remain release work. The UI and docs label all data as synthetic and the project is not deployed.

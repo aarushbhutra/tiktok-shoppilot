@@ -35,6 +35,7 @@ from packages.domain.models import (
     utc_now,
 )
 from packages.domain.store import InMemoryCommerceStore, NotFoundError, TenantAccessError
+from packages.persistence.audit import AuditStore
 from packages.retrieval.policy import retrieve_listing_policy
 
 
@@ -59,10 +60,12 @@ class RunService:
         self,
         store: InMemoryCommerceStore | None = None,
         planner: ListingPlanner | None = None,
+        audit_store: AuditStore | None = None,
     ) -> None:
         self._store = store or InMemoryCommerceStore()
         self._planner = planner or ListingPlanner()
         self._verifier = PlanVerifier()
+        self._audit_store = audit_store
         self._runs: dict[str, AgentRun] = {}
         self._refund_plans: dict[str, RefundPlan] = {}
         self._promotion_plans: dict[str, PromotionPlan] = {}
@@ -134,7 +137,7 @@ class RunService:
         source_sequence: int,
         available_quantity: int,
     ) -> InventorySyncResult:
-        return self._store.apply_inventory_event(
+        result = self._store.apply_inventory_event(
             event=InventorySyncEvent(
                 event_id=event_id,
                 sku=sku,
@@ -143,6 +146,14 @@ class RunService:
                 available_quantity=available_quantity,
             )
         )
+        self._record_external(
+            actor=actor,
+            run_id=f"inventory:{event_id}",
+            status=RunStatus.COMPLETED,
+            event_type="inventory_sync",
+            detail=result.message,
+        )
+        return result
 
     def quote_refund(
         self,
@@ -159,7 +170,15 @@ class RunService:
 
             assert_refund_is_safe(order=order, line_item_id=line_item_id, amount_cents=amount_cents)
         except InvariantFailure as exc:
-            return RefundQuote(disposition=RefundDisposition.DENIED, message=str(exc))
+            quote = RefundQuote(disposition=RefundDisposition.DENIED, message=str(exc))
+            self._record_external(
+                actor=actor,
+                run_id=f"refund:{order_id}",
+                status=RunStatus.FAILED_SAFE,
+                event_type="refund_quote",
+                detail=quote.message,
+            )
+            return quote
         plan = RefundPlan(
             tenant_id=actor.tenant_id,
             order_id=order_id,
@@ -170,11 +189,19 @@ class RunService:
         )
         plan.plan_hash = plan.hash()
         self._refund_plans[plan.plan_id] = plan
-        return RefundQuote(
+        quote = RefundQuote(
             disposition=RefundDisposition.AWAITING_APPROVAL,
             message="Refund is eligible but requires owner approval bound to this exact plan.",
             plan=plan,
         )
+        self._record_external(
+            actor=actor,
+            run_id=plan.plan_id,
+            status=RunStatus.AWAITING_APPROVAL,
+            event_type="refund_quote",
+            detail=quote.message,
+        )
+        return quote
 
     def approve_refund(self, *, actor: Actor, plan_id: str, plan_hash: str) -> RefundQuote:
         if actor.role is not Role.OWNER:
@@ -202,12 +229,20 @@ class RunService:
             expected_version=plan.order_version,
             idempotency_key=plan.plan_id,
         )
-        return RefundQuote(
+        quote = RefundQuote(
             disposition=RefundDisposition.COMPLETED,
             message="Refund issued with a bounded receipt and reversible compensation window.",
             plan=plan,
             receipt=receipt,
         )
+        self._record_external(
+            actor=actor,
+            run_id=plan.plan_id,
+            status=RunStatus.COMPLETED,
+            event_type="refund_issued",
+            detail=quote.message,
+        )
+        return quote
 
     def quote_promotion(
         self,
@@ -235,14 +270,30 @@ class RunService:
         try:
             assert_promotion_is_safe(plan)
         except InvariantFailure as exc:
-            return PromotionQuote(disposition=PromotionDisposition.DENIED, message=str(exc))
+            quote = PromotionQuote(disposition=PromotionDisposition.DENIED, message=str(exc))
+            self._record_external(
+                actor=actor,
+                run_id=f"promotion:{sku}",
+                status=RunStatus.FAILED_SAFE,
+                event_type="promotion_quote",
+                detail=quote.message,
+            )
+            return quote
         plan.plan_hash = plan.hash()
         self._promotion_plans[plan.plan_id] = plan
-        return PromotionQuote(
+        quote = PromotionQuote(
             disposition=PromotionDisposition.AWAITING_APPROVAL,
             message="Campaign caps and UTC schedule are verified; owner approval is required.",
             plan=plan,
         )
+        self._record_external(
+            actor=actor,
+            run_id=plan.plan_id,
+            status=RunStatus.AWAITING_APPROVAL,
+            event_type="promotion_quote",
+            detail=quote.message,
+        )
+        return quote
 
     def approve_promotion(self, *, actor: Actor, plan_id: str, plan_hash: str) -> PromotionQuote:
         if actor.role is not Role.OWNER:
@@ -263,12 +314,20 @@ class RunService:
         if approval.expires_at <= datetime.now(UTC):
             raise InvalidTransitionError("promotion approval expired before campaign creation")
         receipt = self._store.create_campaign(plan=plan, idempotency_key=plan.plan_id)
-        return PromotionQuote(
+        quote = PromotionQuote(
             disposition=PromotionDisposition.COMPLETED,
             message="Campaign created with cap and schedule postconditions verified.",
             plan=plan,
             receipt=receipt,
         )
+        self._record_external(
+            actor=actor,
+            run_id=plan.plan_id,
+            status=RunStatus.COMPLETED,
+            event_type="campaign_created",
+            detail=quote.message,
+        )
+        return quote
 
     def create_run(
         self,
@@ -466,16 +525,43 @@ class RunService:
         event = RunEvent(sequence=len(run.events) + 1, status=status, message=message)
         run.events.append(event)
         actor = audit_actor or run.actor
-        run.audit_events.append(
-            AuditEvent(
-                run_id=run.run_id,
-                tenant_id=run.tenant_id,
-                actor_id=actor.user_id,
-                status=status,
-                event_type="state_transition",
-                detail=message,
-            )
+        audit_event = AuditEvent(
+            run_id=run.run_id,
+            tenant_id=run.tenant_id,
+            actor_id=actor.user_id,
+            status=status,
+            event_type="state_transition",
+            detail=message,
         )
+        run.audit_events.append(audit_event)
+        if self._audit_store is not None:
+            self._audit_store.record(audit_event)
+
+    def list_audit_events(self, *, actor: Actor, limit: int) -> list[AuditEvent]:
+        if self._audit_store is None:
+            return []
+        return self._audit_store.list_for_tenant(tenant_id=actor.tenant_id, limit=limit)
+
+    def _record_external(
+        self,
+        *,
+        actor: Actor,
+        run_id: str,
+        status: RunStatus,
+        event_type: str,
+        detail: str,
+    ) -> None:
+        if self._audit_store is not None:
+            self._audit_store.record(
+                AuditEvent(
+                    run_id=run_id,
+                    tenant_id=actor.tenant_id,
+                    actor_id=actor.user_id,
+                    status=status,
+                    event_type=event_type,
+                    detail=detail,
+                )
+            )
 
     @staticmethod
     def _copy(run: AgentRun) -> AgentRun:

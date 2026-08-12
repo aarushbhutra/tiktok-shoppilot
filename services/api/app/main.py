@@ -10,6 +10,7 @@ from packages.agent.engine import RunService
 from packages.agent.openrouter import ModelRegistry, OpenRouterClient
 from packages.agent.planner import ListingPlanner
 from packages.evals.service import EvaluationService
+from packages.persistence.audit import AuditStore
 
 from services.api.app.config import get_settings
 from services.api.app.routes import router
@@ -28,7 +29,8 @@ async def lifespan(app: FastAPI):
                 ),
             )
         )
-    app.state.run_service = RunService(planner=planner)
+    app.state.audit_store = AuditStore(settings.audit_database_url)
+    app.state.run_service = RunService(planner=planner, audit_store=app.state.audit_store)
     app.state.evaluation_service = EvaluationService()
     yield
 

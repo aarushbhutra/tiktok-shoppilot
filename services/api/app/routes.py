@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 
-from fastapi import APIRouter, HTTPException, status
+from fastapi import APIRouter, HTTPException, Query, status
 from packages.agent.engine import (
     ApprovalMismatchError,
     AuthorizationError,
@@ -16,6 +16,7 @@ from packages.agent.engine import (
 from packages.domain.models import (
     Actor,
     AgentRun,
+    AuditEvent,
     InventorySnapshot,
     InventorySyncResult,
     Listing,
@@ -117,6 +118,15 @@ def issue_dev_token(payload: DevTokenRequest, settings: SettingsDep) -> DevToken
 @router.get("/issues", response_model=list[Listing])
 def list_issues(actor: CurrentActor, service: RunServiceDep) -> list[Listing]:
     return service.list_issues(actor=actor)
+
+
+@router.get("/audit", response_model=list[AuditEvent])
+def list_audit_events(
+    actor: CurrentActor,
+    service: RunServiceDep,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> list[AuditEvent]:
+    return service.list_audit_events(actor=actor, limit=limit)
 
 
 @router.get("/inventory/{sku}", response_model=InventorySnapshot)
