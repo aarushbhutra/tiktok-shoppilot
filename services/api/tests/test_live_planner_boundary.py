@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from packages.agent.planner import ListingPlanner
 from packages.domain.models import Listing, ListingStatus
+from packages.observability.tracing import LocalTraceStore
 from packages.retrieval.policy import retrieve_listing_policy
 
 
@@ -42,7 +43,8 @@ def test_live_planner_uses_both_configured_model_tiers_inside_safe_boundary() ->
         ]
     )
 
-    plan = ListingPlanner(model_client=model).plan(
+    traces = LocalTraceStore()
+    plan = ListingPlanner(model_client=model, trace_store=traces).plan(
         listing=listing, citations=retrieve_listing_policy(listing)
     )
 
@@ -52,6 +54,10 @@ def test_live_planner_uses_both_configured_model_tiers_inside_safe_boundary() ->
     assert plan.model_trace == [
         "deepseek/deepseek-v4-flash: diagnosis",
         "qwen/qwen3.7-max: candidate patch",
+    ]
+    assert [record.attributes["risk"] for record in traces.records() if record.name == "model.generate"] == [
+        "medium",
+        "low",
     ]
 
 

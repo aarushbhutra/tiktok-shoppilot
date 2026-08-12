@@ -22,7 +22,8 @@ from services.api.app.routes import router
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    planner = ListingPlanner()
+    app.state.trace_store = LocalTraceStore()
+    planner = ListingPlanner(trace_store=app.state.trace_store)
     if settings.openrouter_enabled:
         planner = ListingPlanner(
             OpenRouterClient(
@@ -31,11 +32,11 @@ async def lifespan(app: FastAPI):
                     low_risk=settings.openrouter_low_risk_model,
                     strong=settings.openrouter_strong_model,
                 ),
-            )
+            ),
+            trace_store=app.state.trace_store,
         )
     app.state.audit_store = AuditStore(settings.audit_database_url)
     app.state.run_store = RunStore(settings.audit_database_url)
-    app.state.trace_store = LocalTraceStore()
     commerce_store = (
         SqlCommerceStore(settings.commerce_database_url) if settings.commerce_database_url else None
     )

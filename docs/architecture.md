@@ -33,7 +33,7 @@ The current application persists append-only tenant-scoped audit events and type
 
 ## Local observability
 
-The API creates in-memory OpenTelemetry spans for `http.request`, policy retrieval, agent planning, deterministic verification, and the protected listing write. `GET /v1/traces` exposes only redacted local span names and operational attributes—never prompts, listing content, credentials, or customer data. This provides correlated local trace inspection now; external exporters, dashboards, alert delivery, and retention jobs remain deferred until a local Compose stack can be exercised.
+The API creates in-memory OpenTelemetry spans for `http.request`, policy retrieval, agent planning, enabled OpenRouter model generation, deterministic verification, and the protected listing write. `GET /v1/traces` exposes only redacted local span names and operational attributes—never prompts, listing content, credentials, or customer data. This provides correlated local trace inspection now; external exporters, dashboards, alert delivery, and retention jobs remain deferred until a local Compose stack can be exercised.
 
 ## Offline replay and runtime coordination
 
