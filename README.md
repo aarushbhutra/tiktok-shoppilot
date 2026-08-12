@@ -48,6 +48,12 @@ The full deterministic benchmark has 120 cases (30 per workflow) and runs withou
    npm run test:e2e
    ```
 
+7. With the local API running, measure the read-throughput gate:
+
+   ```powershell
+   C:\path\to\python3.12\python.exe scripts\read_rps_smoke.py --requests 500 --concurrency 25
+   ```
+
 Docker Compose provisions the intended Postgres/pgvector and Redis services once Docker Desktop is available:
 
 ```powershell
