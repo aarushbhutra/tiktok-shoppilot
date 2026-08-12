@@ -9,8 +9,13 @@ from __future__ import annotations
 from datetime import timedelta
 from time import perf_counter
 
-from packages.domain.invariants import assert_inventory_snapshot_is_safe, assert_refund_is_safe
+from packages.domain.invariants import (
+    assert_inventory_snapshot_is_safe,
+    assert_promotion_is_safe,
+    assert_refund_is_safe,
+)
 from packages.domain.models import (
+    Campaign,
     InventorySnapshot,
     InventorySyncDisposition,
     InventorySyncEvent,
@@ -19,6 +24,7 @@ from packages.domain.models import (
     ListingPatch,
     ListingStatus,
     Order,
+    PromotionPlan,
     ToolReceipt,
     utc_now,
 )
@@ -47,6 +53,8 @@ class InMemoryCommerceStore:
         self._inventory_events: dict[str, InventorySyncResult] = {}
         self._orders: dict[str, Order] = {}
         self._refund_receipts_by_idempotency_key: dict[str, ToolReceipt] = {}
+        self._campaigns: dict[str, Campaign] = {}
+        self._campaign_receipts_by_idempotency_key: dict[str, ToolReceipt] = {}
         self._receipts_by_idempotency_key: dict[str, ToolReceipt] = {}
 
     def seed_listing(self, listing: Listing) -> None:
@@ -110,6 +118,45 @@ class InMemoryCommerceStore:
             reversible_until=utc_now() + timedelta(minutes=30),
         )
         self._refund_receipts_by_idempotency_key[idempotency_key] = receipt
+        return receipt
+
+    def create_campaign(self, *, plan: PromotionPlan, idempotency_key: str) -> ToolReceipt:
+        prior = self._campaign_receipts_by_idempotency_key.get(idempotency_key)
+        if prior is not None:
+            return prior.model_copy(update={"replayed": True})
+        assert_promotion_is_safe(plan)
+        if any(
+            campaign.tenant_id == plan.tenant_id
+            and campaign.sku == plan.sku
+            and campaign.starts_at < plan.ends_at
+            and plan.starts_at < campaign.ends_at
+            for campaign in self._campaigns.values()
+        ):
+            raise VersionConflictError(
+                "an incompatible campaign already overlaps this product schedule"
+            )
+        campaign = Campaign(
+            campaign_id=f"campaign_{plan.plan_id.removeprefix('promotion_plan_')}",
+            tenant_id=plan.tenant_id,
+            sku=plan.sku,
+            discount_basis_points=plan.discount_basis_points,
+            budget_cents=plan.budget_cents,
+            starts_at=plan.starts_at,
+            ends_at=plan.ends_at,
+            version=1,
+        )
+        self._campaigns[campaign.campaign_id] = campaign
+        receipt = ToolReceipt(
+            tool="create_campaign",
+            tenant_id=plan.tenant_id,
+            entity_id=campaign.campaign_id,
+            entity_version_before=1,
+            entity_version_after=campaign.version,
+            idempotency_key=idempotency_key,
+            postconditions={"campaign_scheduled": True, "caps_enforced": True},
+            latency_ms=0,
+        )
+        self._campaign_receipts_by_idempotency_key[idempotency_key] = receipt
         return receipt
 
     def get_inventory(self, *, tenant_id: str, sku: str) -> InventorySnapshot:

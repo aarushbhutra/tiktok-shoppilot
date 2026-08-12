@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterator
+from datetime import datetime
 from typing import Literal
 
 from fastapi import APIRouter, HTTPException, status
@@ -18,6 +19,7 @@ from packages.domain.models import (
     InventorySnapshot,
     InventorySyncResult,
     Listing,
+    PromotionQuote,
     RefundQuote,
     Role,
     Workflow,
@@ -78,6 +80,19 @@ class RefundQuoteRequest(BaseModel):
 
 
 class ApproveRefundRequest(BaseModel):
+    plan_hash: str = Field(min_length=64, max_length=64)
+
+
+class PromotionQuoteRequest(BaseModel):
+    sku: str = Field(min_length=1, max_length=120)
+    discount_basis_points: int = Field(gt=0, le=5_000)
+    budget_cents: int = Field(gt=0, le=50_000)
+    starts_at: datetime
+    ends_at: datetime
+    reason: str = Field(min_length=3, max_length=500)
+
+
+class ApprovePromotionRequest(BaseModel):
     plan_hash: str = Field(min_length=64, max_length=64)
 
 
@@ -149,6 +164,31 @@ def approve_refund(
 ) -> RefundQuote:
     try:
         return service.approve_refund(actor=actor, plan_id=plan_id, plan_hash=payload.plan_hash)
+    except Exception as exc:
+        raise _translate_error(exc) from exc
+
+
+@router.post(
+    "/promotions/quotes", response_model=PromotionQuote, status_code=status.HTTP_201_CREATED
+)
+def quote_promotion(
+    payload: PromotionQuoteRequest, actor: CurrentActor, service: RunServiceDep
+) -> PromotionQuote:
+    try:
+        return service.quote_promotion(actor=actor, **payload.model_dump())
+    except Exception as exc:
+        raise _translate_error(exc) from exc
+
+
+@router.post("/promotions/{plan_id}/approve", response_model=PromotionQuote)
+def approve_promotion(
+    plan_id: str,
+    payload: ApprovePromotionRequest,
+    actor: CurrentActor,
+    service: RunServiceDep,
+) -> PromotionQuote:
+    try:
+        return service.approve_promotion(actor=actor, plan_id=plan_id, plan_hash=payload.plan_hash)
     except Exception as exc:
         raise _translate_error(exc) from exc
 

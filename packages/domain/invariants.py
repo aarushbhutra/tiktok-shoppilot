@@ -11,6 +11,7 @@ from packages.domain.models import (
     ListingStatus,
     Order,
     PolicyCitation,
+    PromotionPlan,
 )
 
 UNSUPPORTED_LISTING_CLAIMS = (
@@ -91,3 +92,12 @@ def assert_refund_is_safe(*, order: Order, line_item_id: str, amount_cents: int)
         raise InvariantFailure(
             "refund_exceeds_capture", "the refund exceeds the remaining captured amount"
         )
+
+
+def assert_promotion_is_safe(plan: PromotionPlan) -> None:
+    if plan.starts_at.tzinfo is None or plan.ends_at.tzinfo is None:
+        raise InvariantFailure(
+            "promotion_schedule_timezone", "campaign times must include a timezone"
+        )
+    if plan.ends_at <= plan.starts_at:
+        raise InvariantFailure("promotion_schedule_invalid", "campaign must end after it starts")

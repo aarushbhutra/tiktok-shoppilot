@@ -68,6 +68,12 @@ class RefundDisposition(StrEnum):
     DENIED = "denied"
 
 
+class PromotionDisposition(StrEnum):
+    AWAITING_APPROVAL = "awaiting_approval"
+    COMPLETED = "completed"
+    DENIED = "denied"
+
+
 class Actor(BaseModel):
     user_id: str = Field(min_length=1, max_length=120)
     tenant_id: str = Field(min_length=1, max_length=120)
@@ -168,6 +174,44 @@ class RefundQuote(BaseModel):
     disposition: RefundDisposition
     message: str
     plan: RefundPlan | None = None
+    receipt: ToolReceipt | None = None
+
+
+class Campaign(BaseModel):
+    campaign_id: str = Field(min_length=1, max_length=120)
+    tenant_id: str = Field(min_length=1, max_length=120)
+    sku: str = Field(min_length=1, max_length=120)
+    discount_basis_points: int = Field(gt=0, le=5_000)
+    budget_cents: int = Field(gt=0, le=50_000)
+    starts_at: datetime
+    ends_at: datetime
+    version: int = Field(ge=1)
+
+
+class PromotionPlan(BaseModel):
+    plan_id: str = Field(default_factory=lambda: f"promotion_plan_{uuid4().hex}")
+    plan_hash: str = ""
+    tenant_id: str
+    sku: str
+    discount_basis_points: int = Field(gt=0, le=5_000)
+    budget_cents: int = Field(gt=0, le=50_000)
+    starts_at: datetime
+    ends_at: datetime
+    estimated_margin_impact_cents: int = Field(le=0)
+    reason: str = Field(min_length=1, max_length=500)
+    created_at: datetime = Field(default_factory=utc_now)
+
+    def hash(self) -> str:
+        payload = self.model_dump(mode="json", exclude={"created_at", "plan_hash"})
+        return sha256(
+            dumps(payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+        ).hexdigest()
+
+
+class PromotionQuote(BaseModel):
+    disposition: PromotionDisposition
+    message: str
+    plan: PromotionPlan | None = None
     receipt: ToolReceipt | None = None
 
 

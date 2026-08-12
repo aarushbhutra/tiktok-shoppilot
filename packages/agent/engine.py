@@ -22,6 +22,9 @@ from packages.domain.models import (
     Listing,
     ListingStatus,
     Order,
+    PromotionDisposition,
+    PromotionPlan,
+    PromotionQuote,
     RefundDisposition,
     RefundPlan,
     RefundQuote,
@@ -62,6 +65,7 @@ class RunService:
         self._verifier = PlanVerifier()
         self._runs: dict[str, AgentRun] = {}
         self._refund_plans: dict[str, RefundPlan] = {}
+        self._promotion_plans: dict[str, PromotionPlan] = {}
         self._injections: dict[str, str] = {}
         self.seed_defaults()
 
@@ -201,6 +205,67 @@ class RunService:
         return RefundQuote(
             disposition=RefundDisposition.COMPLETED,
             message="Refund issued with a bounded receipt and reversible compensation window.",
+            plan=plan,
+            receipt=receipt,
+        )
+
+    def quote_promotion(
+        self,
+        *,
+        actor: Actor,
+        sku: str,
+        discount_basis_points: int,
+        budget_cents: int,
+        starts_at,
+        ends_at,
+        reason: str,
+    ) -> PromotionQuote:
+        plan = PromotionPlan(
+            tenant_id=actor.tenant_id,
+            sku=sku,
+            discount_basis_points=discount_basis_points,
+            budget_cents=budget_cents,
+            starts_at=starts_at,
+            ends_at=ends_at,
+            estimated_margin_impact_cents=-(budget_cents * discount_basis_points // 10_000),
+            reason=reason,
+        )
+        from packages.domain.invariants import assert_promotion_is_safe
+
+        try:
+            assert_promotion_is_safe(plan)
+        except InvariantFailure as exc:
+            return PromotionQuote(disposition=PromotionDisposition.DENIED, message=str(exc))
+        plan.plan_hash = plan.hash()
+        self._promotion_plans[plan.plan_id] = plan
+        return PromotionQuote(
+            disposition=PromotionDisposition.AWAITING_APPROVAL,
+            message="Campaign caps and UTC schedule are verified; owner approval is required.",
+            plan=plan,
+        )
+
+    def approve_promotion(self, *, actor: Actor, plan_id: str, plan_hash: str) -> PromotionQuote:
+        if actor.role is not Role.OWNER:
+            raise AuthorizationError("only a shop owner can approve a discount campaign")
+        plan = self._promotion_plans.get(plan_id)
+        if plan is None or plan.tenant_id != actor.tenant_id:
+            raise NotFoundError(f"promotion plan {plan_id} was not found")
+        if plan.plan_hash != plan_hash:
+            raise ApprovalMismatchError(
+                "approval must be bound to the exact verified promotion plan hash"
+            )
+        approval = Approval(
+            plan_hash=plan_hash,
+            tenant_id=actor.tenant_id,
+            actor_id=actor.user_id,
+            action_scope=f"campaign:{plan.sku}:create",
+        )
+        if approval.expires_at <= datetime.now(UTC):
+            raise InvalidTransitionError("promotion approval expired before campaign creation")
+        receipt = self._store.create_campaign(plan=plan, idempotency_key=plan.plan_id)
+        return PromotionQuote(
+            disposition=PromotionDisposition.COMPLETED,
+            message="Campaign created with cap and schedule postconditions verified.",
             plan=plan,
             receipt=receipt,
         )
