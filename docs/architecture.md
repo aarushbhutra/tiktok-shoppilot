@@ -25,7 +25,9 @@ The listing-repair planning path is a typed LangGraph with only two pre-approval
 | Refund | Issue synthetic refund | Eligible line item, captured-amount ceiling, exact owner approval, version, idempotency |
 | Promotion | Create synthetic campaign | Discount/budget caps, timezone-aware interval, overlap rejection, exact owner approval |
 
-## State and infrastructure status
+## Retrieval, state, and infrastructure status
+
+The local corpus is versioned under `fixtures/policies/`. The listing path uses a deterministic hybrid baseline: BM25 lexical candidates plus local hashed semantic vectors, followed by a balanced rerank. This keeps retrieval reproducible and avoids embedding-provider cost during evaluation; the API returns citation ID, policy version, market, effective date, and retrieval time. The corpus/store interface is deliberately isolated so the candidate index can move to pgvector when the local Compose environment is available.
 
 The current application persists append-only tenant-scoped audit events in SQLite by default, with a Postgres-compatible connection configured for Compose. Synthetic commerce state uses the deterministic `InMemoryCommerceStore` by default for reproducibility and test isolation. `SqlCommerceStore` persists listings, inventory, orders, receipts, and campaigns as SQLModel documents when `SHOPPILOT_COMMERCE_DATABASE_URL` is supplied; Compose supplies that Postgres URL. Docker validation remains pending local Docker access.
 
