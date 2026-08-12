@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
+from packages.agent.graph import ListingPlanningGraph
 from packages.agent.planner import ListingPlanner
 from packages.agent.verifier import PlanVerifier
 from packages.domain.invariants import (
@@ -65,6 +66,9 @@ class RunService:
         self._store = store or InMemoryCommerceStore()
         self._planner = planner or ListingPlanner()
         self._verifier = PlanVerifier()
+        self._listing_graph = ListingPlanningGraph(
+            planner=self._planner, verifier=self._verifier
+        )
         self._audit_store = audit_store
         self._runs: dict[str, AgentRun] = {}
         self._refund_plans: dict[str, RefundPlan] = {}
@@ -370,12 +374,11 @@ class RunService:
         run.listing_id = target_listing_id
         citations = retrieve_listing_policy(listing)
         self._record(run, RunStatus.CONTEXT_READY, "Retrieved versioned Singapore policy evidence.")
-        plan = self._planner.plan(listing=listing, citations=citations)
+        plan = self._listing_graph.run(actor=actor, listing=listing, citations=citations)
         run.plan = plan
         self._record(
             run, RunStatus.PLANNED, "Created a typed repair plan without calling commerce tools."
         )
-        self._verifier.verify(plan=plan, actor=actor, listing=listing)
         self._record(
             run,
             RunStatus.PLAN_VERIFIED,

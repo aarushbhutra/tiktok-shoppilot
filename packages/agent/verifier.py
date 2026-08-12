@@ -8,7 +8,7 @@ from packages.domain.invariants import assert_listing_patch_is_safe
 from packages.domain.models import Actor, AgentPlan, Listing, Workflow
 
 
-@dataclass(frozen=True)
+@dataclass
 class PlanVerificationError(Exception):
     code: str
     detail: str

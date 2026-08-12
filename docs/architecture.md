@@ -7,14 +7,14 @@ ShopPilot is a synthetic, local-only merchant operations simulator. It does not 
 ```text
 Browser console / API request
   -> authenticated actor + tenant scope
-  -> typed plan or quote
+  -> typed LangGraph plan -> deterministic verifier
   -> deterministic invariant check
   -> owner approval for protected writes
   -> idempotent in-memory tool adapter
   -> receipt + postcondition verification
 ```
 
-The model adapter may draft a listing diagnosis or candidate description only. It cannot select tools, bypass policy evidence, expand permissions, approve a write, or alter deterministic invariant checks. Invalid, unavailable, or unsafe model output falls back to a fixed safe draft.
+The listing-repair planning path is a typed LangGraph with only two pre-approval nodes: `plan` then `verify`. The graph is deliberately tool-free; commerce tools remain outside it and are only callable after the verifier and an exact owner approval. The model adapter may draft a listing diagnosis or candidate description only. It cannot select tools, bypass policy evidence, expand permissions, approve a write, or alter deterministic invariant checks. Invalid, unavailable, or unsafe model output falls back to a fixed safe draft.
 
 ## Workflow contracts
 
