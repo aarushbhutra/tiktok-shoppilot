@@ -27,11 +27,12 @@ from packages.domain.models import (
 )
 from packages.domain.store import NotFoundError, StoreError, TenantAccessError
 from packages.evals.runner import EvaluationReport
+from packages.observability.tracing import TraceRecord
 from pydantic import BaseModel, Field
 from sse_starlette.sse import EventSourceResponse
 
 from services.api.app.auth import CurrentActor, SettingsDep, create_dev_token
-from services.api.app.dependencies import EvaluationServiceDep, RunServiceDep
+from services.api.app.dependencies import EvaluationServiceDep, RunServiceDep, TraceStoreDep
 
 router = APIRouter(prefix="/v1", tags=["runs"])
 
@@ -127,6 +128,16 @@ def list_audit_events(
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ) -> list[AuditEvent]:
     return service.list_audit_events(actor=actor, limit=limit)
+
+
+@router.get("/traces", response_model=list[TraceRecord])
+def list_traces(
+    actor: CurrentActor,
+    trace_store: TraceStoreDep,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> list[TraceRecord]:
+    del actor  # Authentication is required even though traces are redacted.
+    return trace_store.records(limit=limit)
 
 
 @router.get("/inventory/{sku}", response_model=InventorySnapshot)

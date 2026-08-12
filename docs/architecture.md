@@ -31,6 +31,10 @@ The local corpus is versioned under `fixtures/policies/`. The listing path uses 
 
 The current application persists append-only tenant-scoped audit events in SQLite by default, with a Postgres-compatible connection configured for Compose. Synthetic commerce state uses the deterministic `InMemoryCommerceStore` by default for reproducibility and test isolation. `SqlCommerceStore` persists listings, inventory, orders, receipts, and campaigns as SQLModel documents when `SHOPPILOT_COMMERCE_DATABASE_URL` is supplied; Compose supplies that Postgres URL. Docker validation remains pending local Docker access.
 
+## Local observability
+
+The API creates in-memory OpenTelemetry spans for `http.request`, policy retrieval, agent planning, deterministic verification, and the protected listing write. `GET /v1/traces` exposes only redacted local span names and operational attributes—never prompts, listing content, credentials, or customer data. This provides correlated local trace inspection now; external exporters, dashboards, alert delivery, and retention jobs remain deferred until a local Compose stack can be exercised.
+
 ## Evaluation
 
 `full-harness-v1` runs 120 versioned synthetic cases: 12 happy, 8 abstain, 6 failure/recovery, and 4 adversarial cases for each workflow. It records deterministic pass/fail, state outcome, invariant result, tool validity, duplicate effects, latency, and cost.

@@ -9,6 +9,7 @@ from langgraph.graph import END, START, StateGraph
 from packages.agent.planner import ListingPlanner
 from packages.agent.verifier import PlanVerifier
 from packages.domain.models import Actor, AgentPlan, Listing, PolicyCitation
+from packages.observability.tracing import LocalTraceStore
 
 
 class ListingPlanningState(TypedDict):
@@ -23,9 +24,16 @@ class ListingPlanningState(TypedDict):
 class ListingPlanningGraph:
     """Runs planning then deterministic verification with no commerce-tool access."""
 
-    def __init__(self, *, planner: ListingPlanner, verifier: PlanVerifier) -> None:
+    def __init__(
+        self,
+        *,
+        planner: ListingPlanner,
+        verifier: PlanVerifier,
+        trace_store: LocalTraceStore | None = None,
+    ) -> None:
         self._planner = planner
         self._verifier = verifier
+        self._trace_store = trace_store
         workflow = StateGraph(ListingPlanningState)
         workflow.add_node("plan", self._plan)
         workflow.add_node("verify", self._verify)
@@ -43,6 +51,14 @@ class ListingPlanningGraph:
         return state["plan"]
 
     def _plan(self, state: ListingPlanningState) -> dict[str, AgentPlan]:
+        if self._trace_store is not None:
+            with self._trace_store.span(
+                "agent.plan", workflow="listing_rejection", tenant=state["listing"].tenant_id
+            ):
+                return self._plan_listing(state)
+        return self._plan_listing(state)
+
+    def _plan_listing(self, state: ListingPlanningState) -> dict[str, AgentPlan]:
         return {
             "plan": self._planner.plan(
                 listing=state["listing"], citations=state["citations"]
@@ -50,7 +66,16 @@ class ListingPlanningGraph:
         }
 
     def _verify(self, state: ListingPlanningState) -> dict[str, object]:
+        if self._trace_store is not None:
+            with self._trace_store.span(
+                "agent.verify", workflow="listing_rejection", tenant=state["listing"].tenant_id
+            ):
+                self._verify_plan(state)
+                return {}
+        self._verify_plan(state)
+        return {}
+
+    def _verify_plan(self, state: ListingPlanningState) -> None:
         self._verifier.verify(
             plan=state["plan"], actor=state["actor"], listing=state["listing"]
         )
-        return {}

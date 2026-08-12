@@ -7,6 +7,7 @@ from typing import Annotated
 from fastapi import Depends, Request
 from packages.agent.engine import RunService
 from packages.evals.service import EvaluationService
+from packages.observability.tracing import LocalTraceStore
 
 
 def get_run_service(request: Request) -> RunService:
@@ -21,3 +22,10 @@ def get_evaluation_service(request: Request) -> EvaluationService:
 
 
 EvaluationServiceDep = Annotated[EvaluationService, Depends(get_evaluation_service)]
+
+
+def get_trace_store(request: Request) -> LocalTraceStore:
+    return request.app.state.trace_store
+
+
+TraceStoreDep = Annotated[LocalTraceStore, Depends(get_trace_store)]

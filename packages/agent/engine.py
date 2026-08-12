@@ -36,6 +36,7 @@ from packages.domain.models import (
     utc_now,
 )
 from packages.domain.store import InMemoryCommerceStore, NotFoundError, TenantAccessError
+from packages.observability.tracing import LocalTraceStore
 from packages.persistence.audit import AuditStore
 from packages.retrieval.policy import retrieve_listing_policy
 
@@ -62,12 +63,14 @@ class RunService:
         store: InMemoryCommerceStore | None = None,
         planner: ListingPlanner | None = None,
         audit_store: AuditStore | None = None,
+        trace_store: LocalTraceStore | None = None,
     ) -> None:
         self._store = store or InMemoryCommerceStore()
         self._planner = planner or ListingPlanner()
         self._verifier = PlanVerifier()
+        self._trace_store = trace_store
         self._listing_graph = ListingPlanningGraph(
-            planner=self._planner, verifier=self._verifier
+            planner=self._planner, verifier=self._verifier, trace_store=trace_store
         )
         self._audit_store = audit_store
         self._runs: dict[str, AgentRun] = {}
@@ -372,7 +375,7 @@ class RunService:
             raise RunError("the listing-rejection workflow requires a rejected listing")
 
         run.listing_id = target_listing_id
-        citations = retrieve_listing_policy(listing)
+        citations = retrieve_listing_policy(listing, trace_store=self._trace_store)
         self._record(run, RunStatus.CONTEXT_READY, "Retrieved versioned Singapore policy evidence.")
         plan = self._listing_graph.run(actor=actor, listing=listing, citations=citations)
         run.plan = plan
@@ -472,13 +475,25 @@ class RunService:
             )
             return
 
-        receipt = self._store.update_listing(
-            tenant_id=run.tenant_id,
-            listing_id=run.listing_id,
-            patch=run.plan.listing_patch,
-            expected_version=current.version,
-            idempotency_key=run.run_id,
-        )
+        if self._trace_store is not None:
+            with self._trace_store.span(
+                "tool.update_listing", tenant=run.tenant_id, workflow=run.workflow.value
+            ):
+                receipt = self._store.update_listing(
+                    tenant_id=run.tenant_id,
+                    listing_id=run.listing_id,
+                    patch=run.plan.listing_patch,
+                    expected_version=current.version,
+                    idempotency_key=run.run_id,
+                )
+        else:
+            receipt = self._store.update_listing(
+                tenant_id=run.tenant_id,
+                listing_id=run.listing_id,
+                patch=run.plan.listing_patch,
+                expected_version=current.version,
+                idempotency_key=run.run_id,
+            )
         if self._injections.pop(run.run_id, None) == "timeout_after_write":
             self._record(
                 run,

@@ -12,6 +12,7 @@ from pathlib import Path
 from re import findall
 
 from packages.domain.models import Listing, PolicyCitation
+from packages.observability.tracing import LocalTraceStore
 
 _TOKEN_PATTERN = r"[a-z0-9]+"
 _VECTOR_SIZE = 128
@@ -143,11 +144,16 @@ def _load_local_corpus() -> list[PolicyPassage]:
 _RETRIEVER = HybridPolicyRetriever(_load_local_corpus())
 
 
-def retrieve_listing_policy(listing: Listing) -> list[PolicyCitation]:
+def retrieve_listing_policy(
+    listing: Listing, *, trace_store: LocalTraceStore | None = None
+) -> list[PolicyCitation]:
     """Retrieve grounded, versioned evidence for a rejected Singapore listing."""
     query = " ".join(
         value
         for value in (listing.title, listing.description, listing.category, listing.rejection_reason)
         if value
     )
+    if trace_store is not None:
+        with trace_store.span("retrieval.policy_search", market="SG", workflow="listing_rejection"):
+            return _RETRIEVER.search(query=query, market="SG")
     return _RETRIEVER.search(query=query, market="SG")

@@ -10,6 +10,7 @@ from packages.agent.engine import RunService
 from packages.agent.openrouter import ModelRegistry, OpenRouterClient
 from packages.agent.planner import ListingPlanner
 from packages.evals.service import EvaluationService
+from packages.observability.tracing import LocalTraceStore
 from packages.persistence.audit import AuditStore
 from packages.persistence.commerce import SqlCommerceStore
 
@@ -31,11 +32,15 @@ async def lifespan(app: FastAPI):
             )
         )
     app.state.audit_store = AuditStore(settings.audit_database_url)
+    app.state.trace_store = LocalTraceStore()
     commerce_store = (
         SqlCommerceStore(settings.commerce_database_url) if settings.commerce_database_url else None
     )
     app.state.run_service = RunService(
-        store=commerce_store, planner=planner, audit_store=app.state.audit_store
+        store=commerce_store,
+        planner=planner,
+        audit_store=app.state.audit_store,
+        trace_store=app.state.trace_store,
     )
     app.state.evaluation_service = EvaluationService()
     yield
@@ -56,6 +61,14 @@ app.add_middleware(
     allow_headers=["Authorization", "Content-Type"],
 )
 app.include_router(router)
+
+
+@app.middleware("http")
+async def trace_request(request, call_next):
+    with request.app.state.trace_store.span(
+        "http.request", method=request.method, path=request.url.path
+    ):
+        return await call_next(request)
 
 
 @app.get("/health", tags=["system"])
