@@ -5,6 +5,7 @@ from __future__ import annotations
 from pydantic import BaseModel, Field, ValidationError
 
 from packages.agent.openrouter import OpenRouterClient, OpenRouterError
+from packages.agent.replay import RecordedReplayCatalog
 from packages.domain.invariants import InvariantFailure, assert_listing_patch_is_safe
 from packages.domain.models import (
     AgentPlan,
@@ -26,8 +27,13 @@ class DescriptionDraft(BaseModel):
 
 
 class ListingPlanner:
-    def __init__(self, model_client: OpenRouterClient | None = None) -> None:
+    def __init__(
+        self,
+        model_client: OpenRouterClient | None = None,
+        replay_catalog: RecordedReplayCatalog | None = None,
+    ) -> None:
         self._model_client = model_client
+        self._replay_catalog = replay_catalog or RecordedReplayCatalog.local_default()
 
     def plan(self, *, listing: Listing, citations: list[PolicyCitation]) -> AgentPlan:
         diagnosis = (
@@ -128,6 +134,13 @@ class ListingPlanner:
                 ["deepseek/deepseek-v4-flash: diagnosis", "qwen/qwen3.7-max: candidate patch"],
             )
         except (OpenRouterError, ValidationError, InvariantFailure):
+            replay = self._replay_catalog.find(listing_id=listing.listing_id)
+            if replay is not None:
+                return (
+                    replay.diagnosis,
+                    replay.description,
+                    ["provider draft unavailable; recorded replay used"],
+                )
             return (
                 fallback_diagnosis,
                 fallback_description,

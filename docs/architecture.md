@@ -35,6 +35,10 @@ The current application persists append-only tenant-scoped audit events in SQLit
 
 The API creates in-memory OpenTelemetry spans for `http.request`, policy retrieval, agent planning, deterministic verification, and the protected listing write. `GET /v1/traces` exposes only redacted local span names and operational attributes—never prompts, listing content, credentials, or customer data. This provides correlated local trace inspection now; external exporters, dashboards, alert delivery, and retention jobs remain deferred until a local Compose stack can be exercised.
 
+## Offline replay and runtime coordination
+
+The local replay fixture contains only pre-validated synthetic listing drafts. If OpenRouter is unavailable for that known demo input, the planner uses the recorded draft before its generic deterministic fallback. Redis is optional: when enabled by Compose it stores only short-lived fault flags and token-checked per-run execution locks. Losing Redis cannot lose approvals, audit history, entity state, receipts, or idempotency records; direct local runs use the equivalent in-memory coordination store.
+
 ## Evaluation
 
 `full-harness-v1` runs 120 versioned synthetic cases: 12 happy, 8 abstain, 6 failure/recovery, and 4 adversarial cases for each workflow. It records deterministic pass/fail, state outcome, invariant result, tool validity, duplicate effects, latency, and cost.

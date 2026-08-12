@@ -39,6 +39,7 @@ from packages.domain.store import InMemoryCommerceStore, NotFoundError, TenantAc
 from packages.observability.tracing import LocalTraceStore
 from packages.persistence.audit import AuditStore
 from packages.retrieval.policy import retrieve_listing_policy
+from packages.tools.runtime import FailureRegistry, InMemoryFailureRegistry
 
 
 class RunError(Exception):
@@ -64,6 +65,7 @@ class RunService:
         planner: ListingPlanner | None = None,
         audit_store: AuditStore | None = None,
         trace_store: LocalTraceStore | None = None,
+        failure_registry: FailureRegistry | None = None,
     ) -> None:
         self._store = store or InMemoryCommerceStore()
         self._planner = planner or ListingPlanner()
@@ -76,7 +78,7 @@ class RunService:
         self._runs: dict[str, AgentRun] = {}
         self._refund_plans: dict[str, RefundPlan] = {}
         self._promotion_plans: dict[str, PromotionPlan] = {}
-        self._injections: dict[str, str] = {}
+        self._failure_registry = failure_registry or InMemoryFailureRegistry()
         self.seed_defaults()
 
     def seed_defaults(self) -> None:
@@ -411,18 +413,23 @@ class RunService:
             raise InvalidTransitionError("this run is not waiting for approval")
         if run.plan.plan_hash != plan_hash:
             raise ApprovalMismatchError("approval must be bound to the exact verified plan hash")
-
-        run.approval = Approval(
-            plan_hash=plan_hash,
-            tenant_id=actor.tenant_id,
-            actor_id=actor.user_id,
-            action_scope=f"listing:{run.listing_id}:update",
-        )
-        self._record(
-            run, RunStatus.EXECUTING, "Owner approved the exact listing patch.", audit_actor=actor
-        )
-        self._execute_listing_update(run)
-        return self._copy(run)
+        lock_token = self._failure_registry.acquire(run_id=run_id)
+        if lock_token is None:
+            raise InvalidTransitionError("this run is already executing")
+        try:
+            run.approval = Approval(
+                plan_hash=plan_hash,
+                tenant_id=actor.tenant_id,
+                actor_id=actor.user_id,
+                action_scope=f"listing:{run.listing_id}:update",
+            )
+            self._record(
+                run, RunStatus.EXECUTING, "Owner approved the exact listing patch.", audit_actor=actor
+            )
+            self._execute_listing_update(run)
+            return self._copy(run)
+        finally:
+            self._failure_registry.release(run_id=run_id, token=lock_token)
 
     def inject_failure(self, *, actor: Actor, run_id: str, failure: str) -> AgentRun:
         run = self._run_for_actor(actor=actor, run_id=run_id)
@@ -430,7 +437,7 @@ class RunService:
             raise RunError("only timeout_after_write is supported in the first slice")
         if run.status is not RunStatus.AWAITING_APPROVAL:
             raise InvalidTransitionError("failure injection must happen before approval")
-        self._injections[run_id] = failure
+        self._failure_registry.arm(run_id=run_id, failure=failure)
         self._record(run, run.status, "Failure injection armed: timeout after the write response.")
         return self._copy(run)
 
@@ -494,7 +501,7 @@ class RunService:
                 expected_version=current.version,
                 idempotency_key=run.run_id,
             )
-        if self._injections.pop(run.run_id, None) == "timeout_after_write":
+        if self._failure_registry.consume(run_id=run.run_id) == "timeout_after_write":
             self._record(
                 run,
                 RunStatus.RECOVERING,

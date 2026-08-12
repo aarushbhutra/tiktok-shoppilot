@@ -29,6 +29,8 @@ class Settings(BaseSettings):
     commerce_database_url: str = Field(
         default="", validation_alias="SHOPPILOT_COMMERCE_DATABASE_URL"
     )
+    redis_url: str = Field(default="redis://localhost:6379/0", validation_alias="SHOPPILOT_REDIS_URL")
+    redis_enabled: bool = Field(default=False, validation_alias="SHOPPILOT_REDIS_ENABLED")
 
     @property
     def cors_origin_list(self) -> list[str]:

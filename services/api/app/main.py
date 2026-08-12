@@ -13,6 +13,7 @@ from packages.evals.service import EvaluationService
 from packages.observability.tracing import LocalTraceStore
 from packages.persistence.audit import AuditStore
 from packages.persistence.commerce import SqlCommerceStore
+from packages.tools.runtime import RedisFailureRegistry
 
 from services.api.app.config import get_settings
 from services.api.app.routes import router
@@ -36,11 +37,15 @@ async def lifespan(app: FastAPI):
     commerce_store = (
         SqlCommerceStore(settings.commerce_database_url) if settings.commerce_database_url else None
     )
+    failure_registry = (
+        RedisFailureRegistry.from_url(settings.redis_url) if settings.redis_enabled else None
+    )
     app.state.run_service = RunService(
         store=commerce_store,
         planner=planner,
         audit_store=app.state.audit_store,
         trace_store=app.state.trace_store,
+        failure_registry=failure_registry,
     )
     app.state.evaluation_service = EvaluationService()
     yield
