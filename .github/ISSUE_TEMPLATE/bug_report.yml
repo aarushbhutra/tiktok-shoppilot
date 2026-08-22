@@ -1,0 +1,33 @@
+name: Bug report
+description: Report a reproducible problem in the local simulator.
+title: "bug: "
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Use synthetic data only. Do not disclose vulnerabilities here; see SECURITY.md.
+  - type: input
+    id: workflow
+    attributes:
+      label: Workflow
+      description: Listing, inventory, refund, promotion, or shared platform.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual behavior and safe reproduction steps
+    validations:
+      required: true
+  - type: input
+    id: revision
+    attributes:
+      label: Commit or environment
+      description: Include the commit SHA and local runtime details if known.

@@ -1,0 +1,28 @@
+name: Feature request
+description: Suggest an in-scope, local simulator improvement.
+title: "feat: "
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        ShopPilot is a local, synthetic-data simulator. Real TikTok Shop integrations and deployment requests are out of scope.
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem to solve
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+    validations:
+      required: true
+  - type: textarea
+    id: safety
+    attributes:
+      label: Safety and evaluation impact
+      description: Name the workflow, invariant, approval class, and benchmark/test coverage affected.
+    validations:
+      required: true

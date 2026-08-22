@@ -2,8 +2,10 @@ $ErrorActionPreference = "Stop"
 
 $webRoot = Split-Path -Parent $PSScriptRoot
 $workspaceRoot = Split-Path -Parent (Split-Path -Parent $webRoot)
-$python = Join-Path $workspaceRoot ".venv\Scripts\python.exe"
-$node = "C:\Program Files\nodejs\node.exe"
+$python = Get-Command python -CommandType Application -ErrorAction Stop |
+  Select-Object -First 1 -ExpandProperty Source
+$node = Get-Command node -CommandType Application -ErrorAction Stop |
+  Select-Object -First 1 -ExpandProperty Source
 $next = "node_modules\next\dist\bin\next"
 $playwright = Join-Path $webRoot "node_modules\playwright\cli.js"
 $previousOpenRouter = $env:OPENROUTER_ENABLED

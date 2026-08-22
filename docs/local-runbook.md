@@ -16,11 +16,11 @@
 ## Verification commands
 
 ```powershell
-& .\.venv\Scripts\python.exe -m ruff check .
-& .\.venv\Scripts\python.exe -m pytest
+python -m ruff check .
+python -m pytest
 Set-Location apps\web
-& 'C:\Program Files\nodejs\node.exe' .\node_modules\typescript\bin\tsc --noEmit
-& 'C:\Program Files\nodejs\node.exe' .\node_modules\next\dist\bin\next build
+npm run check
+npm run build
 ```
 
 ## Compose and clean-clone rehearsal
@@ -29,7 +29,7 @@ When Docker Desktop is available, start the stack and run the deterministic Comp
 
 ```powershell
 docker compose up --build -d
-& .\.venv\Scripts\python.exe scripts\compose_rehearsal.py
+python scripts\compose_rehearsal.py
 docker compose down
 ```
 
