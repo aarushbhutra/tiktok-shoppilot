@@ -16,10 +16,10 @@ Audit and persisted run snapshots now expire after 30 days by default. `GET /v1/
 
 ## What remains blocked
 
-Docker Desktop does not expose `//./pipe/docker_engine` on this host, so the full Compose start, pgvector probe, and clean-clone Compose rehearsal cannot be executed. The remote push is also pending connectivity from this machine. These are environmental blockers, not waived product gates.
+Docker Desktop does not expose `//./pipe/docker_engine` on this host, so the full Compose start and pgvector probe cannot be executed. A fresh local clone does pass `docker compose config --quiet`; the missing daemon blocks only the containerized portion. Commit `8ba9c8c` was pushed to `origin/main`. The Docker limitation is an environmental blocker, not a waived product gate.
 
 ## Follow-up when the host is unblocked
 
 1. Start Docker Desktop, run `docker compose up --build`, then `python scripts/compose_rehearsal.py`.
 2. Record the command output in this scorecard and run the read-throughput smoke against the running API.
-3. Push `main`, then re-run the clean-clone instructions below before treating the local release as ready.
+3. Re-run the clean-clone Compose rehearsal before treating the local release as ready.
