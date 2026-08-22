@@ -27,13 +27,13 @@ The listing-repair planning path is a typed LangGraph with only two pre-approval
 
 ## Retrieval, state, and infrastructure status
 
-The local corpus is versioned under `fixtures/policies/`. The listing path uses a deterministic hybrid baseline: BM25 lexical candidates plus local hashed semantic vectors, followed by a balanced rerank. This keeps retrieval reproducible and avoids embedding-provider cost during evaluation; the API returns citation ID, policy version, market, effective date, and retrieval time. The corpus/store interface is deliberately isolated so the candidate index can move to pgvector when the local Compose environment is available.
+The local corpus is versioned under `fixtures/policies/` for listing, inventory, refund, and promotion operations. Every protected workflow uses the same deterministic hybrid baseline: BM25 lexical candidates plus local hashed semantic vectors, followed by a balanced rerank. This keeps retrieval reproducible and avoids embedding-provider cost during evaluation; the API returns citation ID, policy version, market, effective date, and retrieval time. Compose enables pgvector and validates the same corpus by seeding `retrieval_evidence_vectors` and issuing a nearest-neighbor query at API startup.
 
 The current application persists append-only tenant-scoped audit events and typed agent-run snapshots in SQLite by default, with a Postgres-compatible connection configured for Compose. A verified run can therefore be reloaded after a local API restart before an owner approves it. Synthetic commerce state uses the deterministic `InMemoryCommerceStore` by default for reproducibility and test isolation. `SqlCommerceStore` persists listings, inventory, orders, receipts, and campaigns as SQLModel documents when `SHOPPILOT_COMMERCE_DATABASE_URL` is supplied; Compose supplies that Postgres URL. Docker validation remains pending local Docker access.
 
 ## Local observability
 
-The API creates in-memory OpenTelemetry spans for `http.request`, policy retrieval, agent planning, enabled OpenRouter model generation, deterministic verification, and the protected listing write. `GET /v1/traces` exposes only redacted local span names and operational attributes—never prompts, listing content, credentials, or customer data. This provides correlated local trace inspection now; external exporters, dashboards, alert delivery, and retention jobs remain deferred until a local Compose stack can be exercised.
+The API creates in-memory OpenTelemetry spans for `http.request`, policy retrieval, agent planning, enabled OpenRouter model generation, deterministic verification, and protected writes. `GET /v1/traces` exposes only redacted local span names and operational attributes—never prompts, listing content, credentials, or customer data. `GET /v1/observability/summary` supplies a tenant-scoped local dashboard of audit status, trace volume, and the configured retention period. Audit events and persisted runs are pruned at startup after 30 days by default; traces are process-lifetime only.
 
 ## Offline replay and runtime coordination
 

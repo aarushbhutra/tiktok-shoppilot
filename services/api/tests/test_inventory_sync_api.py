@@ -20,6 +20,8 @@ def test_inventory_event_is_idempotent_and_stale_events_cannot_overwrite_newer_s
     applied = client.post("/v1/inventory/events", headers=headers, json=event)
     assert applied.status_code == 201
     assert applied.json()["disposition"] == "applied"
+    assert applied.json()["agent_plan"]["workflow"] == "inventory_sync"
+    assert applied.json()["agent_plan"]["citations"][0]["document_id"] == "sg-inventory-operations"
     assert applied.json()["snapshot"]["available_quantity"] == 18
 
     duplicate = client.post("/v1/inventory/events", headers=headers, json=event)

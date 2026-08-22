@@ -138,6 +138,7 @@ class InventorySyncResult(BaseModel):
     disposition: InventorySyncDisposition
     snapshot: InventorySnapshot
     receipt: ToolReceipt | None = None
+    agent_plan: AgentPlan | None = None
     message: str
 
 
@@ -174,6 +175,7 @@ class RefundQuote(BaseModel):
     disposition: RefundDisposition
     message: str
     plan: RefundPlan | None = None
+    agent_plan: AgentPlan | None = None
     receipt: ToolReceipt | None = None
 
 
@@ -212,6 +214,7 @@ class PromotionQuote(BaseModel):
     disposition: PromotionDisposition
     message: str
     plan: PromotionPlan | None = None
+    agent_plan: AgentPlan | None = None
     receipt: ToolReceipt | None = None
 
 
@@ -232,6 +235,9 @@ class AgentPlan(BaseModel):
     diagnosis: str = Field(min_length=1)
     citations: list[PolicyCitation] = Field(min_length=1)
     listing_patch: ListingPatch | None = None
+    inventory_event: InventorySyncEvent | None = None
+    refund_plan: RefundPlan | None = None
+    promotion_plan: PromotionPlan | None = None
     steps: list[PlanStep] = Field(min_length=1)
     risks: list[str] = Field(default_factory=list)
     postconditions: list[str] = Field(min_length=1)

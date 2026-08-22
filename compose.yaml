@@ -34,6 +34,7 @@ services:
       SHOPPILOT_COMMERCE_DATABASE_URL: postgresql+psycopg://shoppilot:shoppilot@postgres:5432/shoppilot
       SHOPPILOT_REDIS_URL: redis://redis:6379/0
       SHOPPILOT_REDIS_ENABLED: "true"
+      SHOPPILOT_PGVECTOR_ENABLED: "true"
     ports:
       - "8000:8000"
     depends_on:

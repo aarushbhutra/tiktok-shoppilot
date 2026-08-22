@@ -3,17 +3,20 @@
 from __future__ import annotations
 
 from contextlib import asynccontextmanager
+from datetime import timedelta
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from packages.agent.engine import RunService
 from packages.agent.openrouter import ModelRegistry, OpenRouterClient
 from packages.agent.planner import ListingPlanner
+from packages.domain.models import utc_now
 from packages.evals.service import EvaluationService
 from packages.observability.tracing import LocalTraceStore
 from packages.persistence.audit import AuditStore
 from packages.persistence.commerce import SqlCommerceStore
 from packages.persistence.runs import RunStore
+from packages.retrieval.policy import validate_pgvector
 from packages.tools.runtime import create_failure_registry
 
 from services.api.app.config import get_settings
@@ -37,6 +40,11 @@ async def lifespan(app: FastAPI):
         )
     app.state.audit_store = AuditStore(settings.audit_database_url)
     app.state.run_store = RunStore(settings.audit_database_url)
+    retention_cutoff = utc_now() - timedelta(days=settings.retention_days)
+    app.state.audit_store.prune_before(before=retention_cutoff)
+    app.state.run_store.prune_before(before=retention_cutoff)
+    if settings.pgvector_enabled:
+        validate_pgvector(settings.database_url)
     commerce_store = (
         SqlCommerceStore(settings.commerce_database_url) if settings.commerce_database_url else None
     )

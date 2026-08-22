@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from packages.agent.graph import ListingPlanningGraph
+from packages.agent.graph import WorkflowPlanningGraph
 from packages.agent.planner import ListingPlanner
 from packages.agent.verifier import PlanVerifier
 from packages.domain.invariants import (
@@ -39,7 +39,12 @@ from packages.domain.store import InMemoryCommerceStore, NotFoundError, TenantAc
 from packages.observability.tracing import LocalTraceStore
 from packages.persistence.audit import AuditStore
 from packages.persistence.runs import RunStore
-from packages.retrieval.policy import retrieve_listing_policy
+from packages.retrieval.policy import (
+    retrieve_inventory_policy,
+    retrieve_listing_policy,
+    retrieve_promotion_policy,
+    retrieve_refund_policy,
+)
 from packages.tools.runtime import FailureRegistry, InMemoryFailureRegistry
 
 
@@ -73,7 +78,7 @@ class RunService:
         self._planner = planner or ListingPlanner()
         self._verifier = PlanVerifier()
         self._trace_store = trace_store
-        self._listing_graph = ListingPlanningGraph(
+        self._planning_graph = WorkflowPlanningGraph(
             planner=self._planner, verifier=self._verifier, trace_store=trace_store
         )
         self._audit_store = audit_store
@@ -149,14 +154,24 @@ class RunService:
         source_sequence: int,
         available_quantity: int,
     ) -> InventorySyncResult:
-        result = self._store.apply_inventory_event(
-            event=InventorySyncEvent(
-                event_id=event_id,
-                sku=sku,
-                tenant_id=actor.tenant_id,
-                source_sequence=source_sequence,
-                available_quantity=available_quantity,
-            )
+        event = InventorySyncEvent(
+            event_id=event_id,
+            sku=sku,
+            tenant_id=actor.tenant_id,
+            source_sequence=source_sequence,
+            available_quantity=available_quantity,
+        )
+        snapshot = self._store.get_inventory(tenant_id=actor.tenant_id, sku=sku)
+        evidence_plan = self._planning_graph.run_inventory(
+            actor=actor,
+            event=event,
+            citations=retrieve_inventory_policy(
+                snapshot=snapshot, event=event, trace_store=self._trace_store
+            ),
+            thread_id=f"inventory:{event_id}",
+        )
+        result = self._store.apply_inventory_event(event=event).model_copy(
+            update={"agent_plan": evidence_plan}
         )
         self._record_external(
             actor=actor,
@@ -199,12 +214,20 @@ class RunService:
             order_version=order.version,
             reason=reason,
         )
+        evidence_plan = self._planning_graph.run_refund(
+            actor=actor,
+            order=order,
+            refund=plan,
+            citations=retrieve_refund_policy(order=order, refund=plan, trace_store=self._trace_store),
+            thread_id=f"refund:{plan.plan_id}",
+        )
         plan.plan_hash = plan.hash()
         self._refund_plans[plan.plan_id] = plan
         quote = RefundQuote(
             disposition=RefundDisposition.AWAITING_APPROVAL,
             message="Refund is eligible but requires owner approval bound to this exact plan.",
             plan=plan,
+            agent_plan=evidence_plan,
         )
         self._record_external(
             actor=actor,
@@ -291,12 +314,19 @@ class RunService:
                 detail=quote.message,
             )
             return quote
+        evidence_plan = self._planning_graph.run_promotion(
+            actor=actor,
+            promotion=plan,
+            citations=retrieve_promotion_policy(promotion=plan, trace_store=self._trace_store),
+            thread_id=f"promotion:{plan.plan_id}",
+        )
         plan.plan_hash = plan.hash()
         self._promotion_plans[plan.plan_id] = plan
         quote = PromotionQuote(
             disposition=PromotionDisposition.AWAITING_APPROVAL,
             message="Campaign caps and UTC schedule are verified; owner approval is required.",
             plan=plan,
+            agent_plan=evidence_plan,
         )
         self._record_external(
             actor=actor,
@@ -382,7 +412,7 @@ class RunService:
         run.listing_id = target_listing_id
         citations = retrieve_listing_policy(listing, trace_store=self._trace_store)
         self._record(run, RunStatus.CONTEXT_READY, "Retrieved versioned Singapore policy evidence.")
-        plan = self._listing_graph.run(
+        plan = self._planning_graph.run(
             actor=actor, listing=listing, citations=citations, thread_id=run.run_id
         )
         run.plan = plan

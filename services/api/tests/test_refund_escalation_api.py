@@ -20,6 +20,8 @@ def test_refund_requires_owner_approval_and_cannot_be_issued_twice(
     assert quote.status_code == 201
     plan = quote.json()["plan"]
     assert quote.json()["disposition"] == "awaiting_approval"
+    assert quote.json()["agent_plan"]["workflow"] == "refund_escalation"
+    assert quote.json()["agent_plan"]["citations"][0]["document_id"] == "sg-refund-operations"
 
     denied = client.post(
         f"/v1/refunds/{plan['plan_id']}/approve",

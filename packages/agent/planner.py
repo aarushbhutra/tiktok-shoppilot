@@ -9,10 +9,13 @@ from packages.agent.replay import RecordedReplayCatalog
 from packages.domain.invariants import InvariantFailure, assert_listing_patch_is_safe
 from packages.domain.models import (
     AgentPlan,
+    InventorySyncEvent,
     Listing,
     ListingPatch,
     PlanStep,
     PolicyCitation,
+    PromotionPlan,
+    RefundPlan,
     RiskLevel,
     Workflow,
 )
@@ -85,6 +88,98 @@ class ListingPlanner:
             risks=["The write changes a customer-facing listing and requires approval."],
             postconditions=["listing_active", "no_unsupported_claims", "receipt_recorded"],
             model_trace=model_trace,
+        )
+        plan.plan_hash = plan.hash()
+        return plan
+
+    def plan_inventory(
+        self, *, event: InventorySyncEvent, citations: list[PolicyCitation]
+    ) -> AgentPlan:
+        plan = AgentPlan(
+            workflow=Workflow.INVENTORY_SYNC,
+            tenant_id=event.tenant_id,
+            risk=RiskLevel.LOW,
+            diagnosis=(
+                "The source snapshot is evaluated against the current Singapore inventory handling "
+                "policy before the ordered, idempotent update is applied."
+            ),
+            citations=citations,
+            inventory_event=event,
+            steps=[
+                PlanStep(step_id="read_inventory_context", purpose="Read the current source ordering state.", tool="get_inventory_context"),
+                PlanStep(
+                    step_id="apply_inventory_event",
+                    purpose="Apply only a newer source snapshot with the event idempotency key.",
+                    tool="apply_inventory_event",
+                    postconditions=["inventory_non_negative", "source_sequence_advanced"],
+                ),
+                PlanStep(
+                    step_id="verify_inventory",
+                    purpose="Confirm the stored quantity and receipt disposition.",
+                    tool="verify_inventory",
+                    postconditions=["inventory_non_negative", "receipt_recorded"],
+                ),
+            ],
+            risks=["Stale and duplicate source events must not overwrite newer stock."],
+            postconditions=["inventory_non_negative", "receipt_recorded"],
+        )
+        plan.plan_hash = plan.hash()
+        return plan
+
+    def plan_refund(self, *, refund: RefundPlan, citations: list[PolicyCitation]) -> AgentPlan:
+        plan = AgentPlan(
+            workflow=Workflow.REFUND_ESCALATION,
+            tenant_id=refund.tenant_id,
+            risk=RiskLevel.HIGH,
+            diagnosis=(
+                "The requested synthetic refund is checked against eligibility and captured amount "
+                "evidence before an owner can authorize the financial action."
+            ),
+            citations=citations,
+            refund_plan=refund,
+            steps=[
+                PlanStep(step_id="read_refund_context", purpose="Read eligible line-item and capture state.", tool="get_refund_context"),
+                PlanStep(
+                    step_id="issue_refund",
+                    purpose="Issue the exact approved refund once.",
+                    tool="issue_refund",
+                    requires_approval=True,
+                    postconditions=["refund_within_capture", "line_item_refunded_once"],
+                ),
+                PlanStep(step_id="verify_refund", purpose="Verify the receipt and updated order.", tool="verify_refund", postconditions=["receipt_recorded"]),
+            ],
+            risks=["Financial actions require exact owner approval."],
+            postconditions=["refund_within_capture", "line_item_refunded_once", "receipt_recorded"],
+        )
+        plan.plan_hash = plan.hash()
+        return plan
+
+    def plan_promotion(
+        self, *, promotion: PromotionPlan, citations: list[PolicyCitation]
+    ) -> AgentPlan:
+        plan = AgentPlan(
+            workflow=Workflow.PROMOTION_SETUP,
+            tenant_id=promotion.tenant_id,
+            risk=RiskLevel.HIGH,
+            diagnosis=(
+                "The proposed synthetic campaign is checked against Singapore eligibility, discount, "
+                "budget, and schedule evidence before owner approval."
+            ),
+            citations=citations,
+            promotion_plan=promotion,
+            steps=[
+                PlanStep(step_id="read_promotion_context", purpose="Read campaign eligibility and schedule context.", tool="get_promotion_context"),
+                PlanStep(
+                    step_id="create_campaign",
+                    purpose="Create the exact approved campaign with enforced caps.",
+                    tool="create_campaign",
+                    requires_approval=True,
+                    postconditions=["caps_enforced", "campaign_scheduled"],
+                ),
+                PlanStep(step_id="verify_campaign", purpose="Verify the schedule and receipt.", tool="verify_campaign", postconditions=["receipt_recorded"]),
+            ],
+            risks=["Discount and budget changes require exact owner approval."],
+            postconditions=["caps_enforced", "campaign_scheduled", "receipt_recorded"],
         )
         plan.plan_hash = plan.hash()
         return plan

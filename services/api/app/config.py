@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 from functools import lru_cache
+from typing import Annotated
 
-from pydantic import Field
+from pydantic import Field, PositiveInt
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -22,6 +23,10 @@ class Settings(BaseSettings):
     cors_origins: str = Field(
         default="http://localhost:3000", validation_alias="SHOPPILOT_CORS_ORIGINS"
     )
+    database_url: str = Field(
+        default="postgresql://shoppilot:shoppilot@localhost:5432/shoppilot",
+        validation_alias="SHOPPILOT_DATABASE_URL",
+    )
     audit_database_url: str = Field(
         default="sqlite:///./data/shoppilot-audit.db",
         validation_alias="SHOPPILOT_AUDIT_DATABASE_URL",
@@ -31,6 +36,10 @@ class Settings(BaseSettings):
     )
     redis_url: str = Field(default="redis://localhost:6379/0", validation_alias="SHOPPILOT_REDIS_URL")
     redis_enabled: bool = Field(default=False, validation_alias="SHOPPILOT_REDIS_ENABLED")
+    pgvector_enabled: bool = Field(default=False, validation_alias="SHOPPILOT_PGVECTOR_ENABLED")
+    retention_days: Annotated[PositiveInt, Field(le=365)] = Field(
+        default=30, validation_alias="SHOPPILOT_RETENTION_DAYS"
+    )
 
     @property
     def cors_origin_list(self) -> list[str]:

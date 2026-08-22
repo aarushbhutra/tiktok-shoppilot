@@ -11,7 +11,15 @@ from math import log, sqrt
 from pathlib import Path
 from re import findall
 
-from packages.domain.models import Listing, PolicyCitation
+from packages.domain.models import (
+    InventorySnapshot,
+    InventorySyncEvent,
+    Listing,
+    Order,
+    PolicyCitation,
+    PromotionPlan,
+    RefundPlan,
+)
 from packages.observability.tracing import LocalTraceStore
 
 _TOKEN_PATTERN = r"[a-z0-9]+"
@@ -126,8 +134,12 @@ class HybridPolicyRetriever:
 
 
 def _load_local_corpus() -> list[PolicyPassage]:
-    source = Path(__file__).parents[2] / "fixtures" / "policies" / "sg-listing-content-policy.json"
-    raw_passages = loads(source.read_text(encoding="utf-8"))
+    policy_dir = Path(__file__).parents[2] / "fixtures" / "policies"
+    raw_passages = [
+        passage
+        for source in sorted(policy_dir.glob("sg-*-policy.json"))
+        for passage in loads(source.read_text(encoding="utf-8"))
+    ]
     return [
         PolicyPassage(
             document_id=raw["document_id"],
@@ -157,3 +169,112 @@ def retrieve_listing_policy(
         with trace_store.span("retrieval.policy_search", market="SG", workflow="listing_rejection"):
             return _RETRIEVER.search(query=query, market="SG")
     return _RETRIEVER.search(query=query, market="SG")
+
+
+def _retrieve_evidence(
+    *, query: str, workflow: str, trace_store: LocalTraceStore | None
+) -> list[PolicyCitation]:
+    if trace_store is not None:
+        with trace_store.span("retrieval.policy_search", market="SG", workflow=workflow):
+            return _RETRIEVER.search(query=query, market="SG")
+    return _RETRIEVER.search(query=query, market="SG")
+
+
+def retrieve_inventory_policy(
+    *,
+    snapshot: InventorySnapshot,
+    event: InventorySyncEvent,
+    trace_store: LocalTraceStore | None = None,
+) -> list[PolicyCitation]:
+    return _retrieve_evidence(
+        query=(
+            f"inventory source snapshot ordering duplicate stale event quantity {event.available_quantity} "
+            f"sequence {event.source_sequence} current {snapshot.last_source_sequence}"
+        ),
+        workflow="inventory_sync",
+        trace_store=trace_store,
+    )
+
+
+def retrieve_refund_policy(
+    *, order: Order, refund: RefundPlan, trace_store: LocalTraceStore | None = None
+) -> list[PolicyCitation]:
+    return _retrieve_evidence(
+        query=(
+            f"refund eligibility captured amount {order.captured_amount_cents} line item "
+            f"{refund.line_item_id} amount {refund.amount_cents} approval"
+        ),
+        workflow="refund_escalation",
+        trace_store=trace_store,
+    )
+
+
+def retrieve_promotion_policy(
+    *, promotion: PromotionPlan, trace_store: LocalTraceStore | None = None
+) -> list[PolicyCitation]:
+    return _retrieve_evidence(
+        query=(
+            f"promotion campaign discount {promotion.discount_basis_points} budget "
+            f"{promotion.budget_cents} schedule overlap approval"
+        ),
+        workflow="promotion_setup",
+        trace_store=trace_store,
+    )
+
+
+def validate_pgvector(database_url: str) -> str:
+    """Seed and query the deterministic evidence vectors in a Compose pgvector database."""
+    from psycopg import connect
+
+    def vector(values: list[float]) -> str:
+        return "[" + ",".join(str(value) for value in values) + "]"
+
+    with connect(database_url, autocommit=True) as connection, connection.cursor() as cursor:
+        cursor.execute("CREATE EXTENSION IF NOT EXISTS vector")
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS retrieval_evidence_vectors (
+                passage_id text PRIMARY KEY,
+                document_id text NOT NULL,
+                version text NOT NULL,
+                market text NOT NULL,
+                excerpt text NOT NULL,
+                embedding vector(128) NOT NULL
+            )
+            """
+        )
+        for passage, embedding in zip(_RETRIEVER._passages, _RETRIEVER._vectors, strict=True):
+            cursor.execute(
+                """
+                INSERT INTO retrieval_evidence_vectors
+                    (passage_id, document_id, version, market, excerpt, embedding)
+                VALUES (%s, %s, %s, %s, %s, %s::vector)
+                ON CONFLICT (passage_id) DO UPDATE SET
+                    document_id = EXCLUDED.document_id,
+                    version = EXCLUDED.version,
+                    market = EXCLUDED.market,
+                    excerpt = EXCLUDED.excerpt,
+                    embedding = EXCLUDED.embedding
+                """,
+                (
+                    passage.passage_id,
+                    passage.document_id,
+                    passage.version,
+                    passage.market,
+                    passage.excerpt,
+                    vector(embedding),
+                ),
+            )
+        cursor.execute(
+            """
+            SELECT passage_id FROM retrieval_evidence_vectors
+            WHERE market = %s
+            ORDER BY embedding <=> %s::vector
+            LIMIT 1
+            """,
+            ("SG", vector(_RETRIEVER._vector(["inventory", "refund", "promotion"]))),
+        )
+        row = cursor.fetchone()
+    if row is None:
+        raise RuntimeError("pgvector validation query returned no Singapore evidence")
+    return row[0]

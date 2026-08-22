@@ -73,3 +73,14 @@ class AuditStore:
             )
             for row in rows
         ]
+
+    def prune_before(self, *, before: datetime) -> int:
+        """Apply the local retention policy without touching current audit records."""
+        with Session(self._engine) as session:
+            rows = session.exec(
+                select(PersistedAuditEvent).where(PersistedAuditEvent.created_at < before)
+            ).all()
+            for row in rows:
+                session.delete(row)
+            session.commit()
+        return len(rows)

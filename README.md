@@ -4,7 +4,7 @@ ShopPilot is a local-first, transaction-safe merchant-operations agent simulator
 
 ## Current milestone
 
-The local simulator supports all four protected workflows: listing repair, inventory reconciliation, refund approval, and promotion setup. Every consequential write uses tenant scope, deterministic invariants, exact-plan approval where required, optimistic version checks or source ordering, idempotency, and a receipt.
+The local simulator supports all four protected workflows: listing repair, inventory reconciliation, refund approval, and promotion setup. Each workflow now uses the same typed, tool-free plan/verify graph and versioned Singapore evidence before a safe API can execute. Every consequential write uses tenant scope, deterministic invariants, exact-plan approval where required, optimistic version checks or source ordering, idempotency, and a receipt.
 
 The full deterministic benchmark has 120 cases (30 per workflow) and runs without paid model calls. The browser console exposes each workflow locally. Audit traces persist locally in SQLite by default. Set `SHOPPILOT_COMMERCE_DATABASE_URL` to use the SQLModel commerce store; Compose wires both stores to Postgres. The in-memory store remains the default direct-run mode for reproducible simulator runs.
 
@@ -59,6 +59,14 @@ Docker Compose provisions the intended Postgres/pgvector and Redis services once
 ```powershell
 docker compose up --build
 ```
+
+With the stack running, prove API health, pgvector evidence seeding, and the deterministic 120-case suite:
+
+```powershell
+C:\path\to\python3.12\python.exe scripts\compose_rehearsal.py
+```
+
+Audit events and persisted runs use a 30-day local retention period by default; set `SHOPPILOT_RETENTION_DAYS` in `.env` to change it. `GET /v1/observability/summary` provides the tenant-scoped local audit/trace view.
 
 No deployment is configured or performed in this milestone.
 

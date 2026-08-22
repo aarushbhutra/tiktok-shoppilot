@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Iterator
 from datetime import datetime
 from typing import Annotated, Literal
@@ -98,6 +99,14 @@ class ApprovePromotionRequest(BaseModel):
     plan_hash: str = Field(min_length=64, max_length=64)
 
 
+class ObservabilitySummary(BaseModel):
+    audit_events: int
+    events_by_status: dict[str, int]
+    trace_records: int
+    retention_days: int
+    trace_retention: Literal["process_lifetime"] = "process_lifetime"
+
+
 def _translate_error(exc: Exception) -> HTTPException:
     if isinstance(exc, (NotFoundError,)):
         return HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc))
@@ -138,6 +147,22 @@ def list_traces(
 ) -> list[TraceRecord]:
     del actor  # Authentication is required even though traces are redacted.
     return trace_store.records(limit=limit)
+
+
+@router.get("/observability/summary", response_model=ObservabilitySummary)
+def observability_summary(
+    actor: CurrentActor,
+    service: RunServiceDep,
+    trace_store: TraceStoreDep,
+    settings: SettingsDep,
+) -> ObservabilitySummary:
+    events = service.list_audit_events(actor=actor, limit=100)
+    return ObservabilitySummary(
+        audit_events=len(events),
+        events_by_status=dict(Counter(event.status.value for event in events)),
+        trace_records=len(trace_store.records(limit=100)),
+        retention_days=settings.retention_days,
+    )
 
 
 @router.get("/inventory/{sku}", response_model=InventorySnapshot)

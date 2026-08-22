@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 from sqlalchemy.pool import StaticPool
-from sqlmodel import Field, Session, SQLModel, create_engine
+from sqlmodel import Field, Session, SQLModel, create_engine, select
 
 from packages.domain.models import AgentRun, utc_now
 
@@ -59,3 +59,11 @@ class RunStore:
         with Session(self._engine) as session:
             persisted = session.get(PersistedRun, run_id)
         return AgentRun.model_validate_json(persisted.payload_json) if persisted else None
+
+    def prune_before(self, *, before: datetime) -> int:
+        with Session(self._engine) as session:
+            rows = session.exec(select(PersistedRun).where(PersistedRun.updated_at < before)).all()
+            for row in rows:
+                session.delete(row)
+            session.commit()
+        return len(rows)

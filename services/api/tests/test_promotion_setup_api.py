@@ -21,6 +21,8 @@ def test_promotion_requires_owner_approval_and_blocks_overlapping_campaigns(
     quote = client.post("/v1/promotions/quotes", headers=operator_headers, json=payload)
     assert quote.status_code == 201
     plan = quote.json()["plan"]
+    assert quote.json()["agent_plan"]["workflow"] == "promotion_setup"
+    assert quote.json()["agent_plan"]["citations"][0]["document_id"] == "sg-promotion-operations"
 
     owner = client.post(
         f"/v1/promotions/{plan['plan_id']}/approve",

@@ -23,6 +23,18 @@ Set-Location apps\web
 & 'C:\Program Files\nodejs\node.exe' .\node_modules\next\dist\bin\next build
 ```
 
+## Compose and clean-clone rehearsal
+
+When Docker Desktop is available, start the stack and run the deterministic Compose probe:
+
+```powershell
+docker compose up --build -d
+& .\.venv\Scripts\python.exe scripts\compose_rehearsal.py
+docker compose down
+```
+
+For the clean-clone check, clone the published `main` branch into an empty temporary directory, copy only `.env.example` to `.env`, create its Python 3.12 environment and web dependencies, then run the same three Compose commands. The probe proves API health, pgvector extension and evidence seeding, and the 120-case suite without a paid model call.
+
 ## Common local issues
 
 - If the console cannot load, set `SHOPPILOT_CORS_ORIGINS=http://localhost:3000` in `.env` and restart the API.

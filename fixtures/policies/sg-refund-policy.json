@@ -1,0 +1,18 @@
+[
+  {
+    "document_id": "sg-refund-operations",
+    "version": "2026.08",
+    "market": "SG",
+    "passage_id": "refund-eligibility",
+    "excerpt": "A refund may be issued only for an eligible line item and may not exceed the remaining captured amount for the order.",
+    "effective_from": "2026-08-01T00:00:00+00:00"
+  },
+  {
+    "document_id": "sg-refund-operations",
+    "version": "2026.08",
+    "market": "SG",
+    "passage_id": "refund-approval-idempotency",
+    "excerpt": "Each eligible line item can be refunded once. Financial refund actions require owner approval bound to the exact plan and an idempotency key.",
+    "effective_from": "2026-08-01T00:00:00+00:00"
+  }
+]

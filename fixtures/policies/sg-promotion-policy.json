@@ -1,0 +1,18 @@
+[
+  {
+    "document_id": "sg-promotion-operations",
+    "version": "2026.08",
+    "market": "SG",
+    "passage_id": "promotion-caps",
+    "excerpt": "Promotions must enforce configured discount and budget caps before campaign creation and require owner approval for customer-facing discounts.",
+    "effective_from": "2026-08-01T00:00:00+00:00"
+  },
+  {
+    "document_id": "sg-promotion-operations",
+    "version": "2026.08",
+    "market": "SG",
+    "passage_id": "promotion-schedule",
+    "excerpt": "Campaign schedules must be timezone aware, end after they start, and must not overlap an incompatible campaign for the same product.",
+    "effective_from": "2026-08-01T00:00:00+00:00"
+  }
+]
